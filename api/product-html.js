@@ -10,7 +10,18 @@ const escapeHtml = (str = '') =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
 
-const getBaseHtml = async (baseUrl) => {
+const getBaseHtml = async (baseUrl, req) => {
+  if (req?.__cfAssets && typeof req.__cfAssets.fetch === 'function') {
+    try {
+      const assetResp = await req.__cfAssets.fetch(new URL('/index.html', req.__cfOrigin || baseUrl))
+      if (assetResp.ok) {
+        return await assetResp.text()
+      }
+    } catch {
+      // fallback to fs / fetch
+    }
+  }
+
   const candidates = [
     path.resolve(process.cwd(), 'dist', 'index.html'),
     path.resolve(process.cwd(), 'index.html')
@@ -42,7 +53,7 @@ export default async function handler(req, res) {
   const baseUrl = `${proto}://${host}`
 
   try {
-    let html = await getBaseHtml(baseUrl)
+    let html = await getBaseHtml(baseUrl, req)
     const rawId = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id
     const productId = Number(rawId)
 
@@ -162,7 +173,7 @@ export default async function handler(req, res) {
   } catch (err) {
     console.error('[api/product-html] error:', err)
     try {
-      const fallback = await getBaseHtml(baseUrl)
+      const fallback = await getBaseHtml(baseUrl, req)
       res.setHeader('Content-Type', 'text/html; charset=utf-8')
       return res.status(200).send(fallback)
     } catch {

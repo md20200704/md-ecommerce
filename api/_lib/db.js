@@ -1,31 +1,63 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import pg from 'pg'
 import jwt from 'jsonwebtoken'
 
 const { Pool } = pg
 const globalForPg = globalThis
+const cfPoolStorage = new AsyncLocalStorage()
 
-export const pool =
-  globalForPg.__mdPgPool ||
-  (globalForPg.__mdPgPool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: process.env.DATABASE_URL?.includes('localhost')
-      ? false
-      : { rejectUnauthorized: false },
-    max: 10,
+const createPool = (max = 10) => {
+  const connStr = process.env.DATABASE_URL
+  return new Pool({
+    connectionString: connStr,
+    ssl: connStr?.includes('localhost') ? false : { rejectUnauthorized: false },
+    max,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 20000,
     keepAlive: true
-  }))
+  })
+}
+
+export function getPool() {
+  const reqPool = cfPoolStorage.getStore()
+  if (reqPool) return reqPool
+  return globalForPg.__mdPgPool || (globalForPg.__mdPgPool = createPool(10))
+}
+
+export async function runWithCfRequestPool(fn, context) {
+  const reqPool = createPool(3)
+  try {
+    return await cfPoolStorage.run(reqPool, fn)
+  } finally {
+    const cleanup = reqPool.end().catch(() => {})
+    if (context && typeof context.waitUntil === 'function') {
+      context.waitUntil(cleanup)
+    } else {
+      await cleanup
+    }
+  }
+}
+
+export const pool = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      const active = getPool()
+      const val = active[prop]
+      return typeof val === 'function' ? val.bind(active) : val
+    }
+  }
+)
 
 const ensureCache = globalForPg.__mdEnsureCache || (globalForPg.__mdEnsureCache = {})
 
-const JWT_SECRET = process.env.JWT_SECRET || 'md-select-dev-secret-change-in-prod'
+const getJwtSecret = () => process.env.JWT_SECRET || 'md-select-dev-secret-change-in-prod'
 const SESSION_TTL = '15m'
 
-export const query = (text, params = []) => pool.query(text, params)
+export const query = (text, params = []) => getPool().query(text, params)
 
 export async function withTransaction(callback) {
-  const client = await pool.connect()
+  const client = await getPool().connect()
   try {
     await client.query('BEGIN')
     const result = await callback(client)
@@ -42,7 +74,7 @@ export async function withTransaction(callback) {
 export function signToken(user) {
   return jwt.sign(
     { id: user.id, email: user.email, role: user.role, name: user.name },
-    JWT_SECRET,
+    getJwtSecret(),
     { expiresIn: SESSION_TTL }
   )
 }
@@ -52,30 +84,31 @@ export function verifyAuth(req) {
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null
   if (!token) return null
   try {
-    return jwt.verify(token, JWT_SECRET)
+    return jwt.verify(token, getJwtSecret())
   } catch {
     return null
   }
 }
 
 export function getClientIp(req) {
-  const forwarded = req.headers['x-forwarded-for']
-  if (typeof forwarded === 'string' && forwarded.length > 0) {
-    return forwarded.split(',')[0].trim()
-  }
+  const fwd = req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']
+  if (fwd) return String(fwd).split(',')[0].trim()
   return req.socket?.remoteAddress || '127.0.0.1'
 }
 
-export async function writeAuditLog(executor, { operator = '系統自動', ip = '127.0.0.1', action, detail }) {
-  const id = 'AUD-' + Date.now().toString().slice(-6) + Math.floor(Math.random() * 100)
-  await executor.query(
-    `INSERT INTO audit_logs (id, operator, ip, action, detail)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [id, operator, ip, action, detail]
-  )
+export async function writeAuditLog(executor, { actor = '系統', role = 'SYSTEM', action = '', target = '', details = '', ip = '' }) {
+  try {
+    await executor.query(
+      `INSERT INTO audit_logs (actor, role, action, target, details, ip_address)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [actor, role, action, target, details, ip]
+    )
+  } catch (err) {
+    console.error('[AuditLog Write Error]:', err.message)
+  }
 }
 
-export async function ensureStoreSettingsTable(executor = pool) {
+export async function ensureStoreSettingsTable(executor = getPool()) {
   if (ensureCache.storeSettings) return
   await executor.query(`
     CREATE TABLE IF NOT EXISTS store_settings (
@@ -95,7 +128,7 @@ export async function ensureStoreSettingsTable(executor = pool) {
   ensureCache.storeSettings = true
 }
 
-export async function getStoreSettings(executor = pool) {
+export async function getStoreSettings(executor = getPool()) {
   await ensureStoreSettingsTable(executor)
   const { rows } = await executor.query(`SELECT * FROM store_settings WHERE id = 1 LIMIT 1`)
   const row = rows[0] || {}
@@ -109,8 +142,7 @@ export async function getStoreSettings(executor = pool) {
   }
 }
 
-
-export async function ensureProductsSeasonColumn(executor = pool) {
+export async function ensureProductsSeasonColumn(executor = getPool()) {
   if (ensureCache.productsSeason) return
   try {
     await executor.query(`
@@ -124,8 +156,7 @@ export async function ensureProductsSeasonColumn(executor = pool) {
   }
 }
 
-
-export async function ensurePointTransactionsTable(executor = pool) {
+export async function ensurePointTransactionsTable(executor = getPool()) {
   if (ensureCache.pointTx) return
   await executor.query(`
     CREATE TABLE IF NOT EXISTS point_transactions (
@@ -190,7 +221,6 @@ export async function syncAndGetUserPointsSummary(executor, userId, fallbackUser
 
   const legacyPts = Math.max(0, Math.floor(Number(fallbackUserPoints || 0)))
 
-  // 單次查詢同時統計總筆數、將過期點數狀態歸納、並計算有效與即將到期點數
   const sumRes = await executor.query(
     `WITH expired AS (
        UPDATE point_transactions
@@ -237,8 +267,7 @@ export function getCleanLinePaySite() {
   return match ? match[0] : 'https://sandbox-api-pay.line.me'
 }
 
-
-export async function ensureVipTierColumns(executor = pool) {
+export async function ensureVipTierColumns(executor = getPool()) {
   if (ensureCache.vipCols) return
   try {
     await executor.query(`
