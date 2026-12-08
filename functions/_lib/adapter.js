@@ -3,7 +3,7 @@ import { runWithCfRequestPool } from '../../api/_lib/db.js'
 export async function dispatchNodeHandler(handler, context, extraQuery = {}) {
   const { request, env } = context
 
-  // 同步 Cloudflare Pages 環境變數與 Hyperdrive 至 process.env
+  // 同步 Cloudflare 環境變數與 Hyperdrive 至 process.env
   if (env) {
     for (const [key, val] of Object.entries(env)) {
       if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
@@ -12,6 +12,7 @@ export async function dispatchNodeHandler(handler, context, extraQuery = {}) {
     }
     if (env.HYPERDRIVE?.connectionString) {
       process.env.DATABASE_URL = env.HYPERDRIVE.connectionString
+      process.env.CF_HYPERDRIVE = '1'
     }
   }
 

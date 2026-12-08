@@ -8,9 +8,10 @@ const cfPoolStorage = new AsyncLocalStorage()
 
 const createPool = (max = 10) => {
   const connStr = process.env.DATABASE_URL
+  const isHyperdrive = process.env.CF_HYPERDRIVE === '1'
   return new Pool({
     connectionString: connStr,
-    ssl: connStr?.includes('localhost') ? false : { rejectUnauthorized: false },
+    ssl: isHyperdrive || connStr?.includes('localhost') ? false : { rejectUnauthorized: false },
     max,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 20000,
