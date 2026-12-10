@@ -153,7 +153,8 @@
                 <td class="py-3.5 ps-3.5 pe-3">
                   <div class="d-flex align-items-center gap-3">
                     <div class="rounded-3 overflow-hidden border flex-shrink-0" style="width: 48px; height: 60px; background-color: #f7f4ef;">
-                      <img :src="prod.image" class="w-100 h-100 object-fit-cover" :class="{ 'opacity-50': !isProductPublished(prod) }" />
+                      <img v-if="prod.image" :src="prod.image" class="w-100 h-100 object-fit-cover" :class="{ 'opacity-50': !isProductPublished(prod) }" />
+                      <div v-else class="w-100 h-100 d-flex align-items-center justify-content-center text-muted font-monospace" style="font-size: 10px;">無圖</div>
                     </div>
                     <div class="min-w-0">
                       <div class="fw-bold text-truncate mb-1" :class="isProductPublished(prod) ? 'text-dark' : 'text-muted'" style="max-width: 190px; font-size: 13.5px;" :title="prod.name">
@@ -257,7 +258,8 @@
             <!-- 卡片頂部第一行：商品主圖、名稱與分類 -->
             <div class="d-flex align-items-center gap-3 mb-3">
               <div class="rounded-3 overflow-hidden border flex-shrink-0" style="width: 52px; height: 66px; background-color: #f7f4ef;">
-                <img :src="prod.image" class="w-100 h-100 object-fit-cover" />
+                <img v-if="prod.image" :src="prod.image" class="w-100 h-100 object-fit-cover" />
+                <div v-else class="w-100 h-100 d-flex align-items-center justify-content-center text-muted font-monospace" style="font-size: 10px;">無圖</div>
               </div>
               <div class="min-w-0 flex-grow-1">
                 <div class="fw-bold text-dark text-truncate mb-1" style="font-size: 14.5px;" :title="prod.name">
@@ -547,7 +549,6 @@
                       </button>
 
                       <button
-                        v-if="editForm.images.length > 1"
                         type="button"
                         class="btn btn-danger btn-sm p-0 position-absolute top-0 end-0 rounded-circle m-1"
                         style="width: 18px; height: 18px; font-size: 10px; line-height: 1;"
@@ -1204,8 +1205,8 @@ const saveEditedProduct = async () => {
     originalPrice: Number(editForm.originalPrice) > 0 ? Number(editForm.originalPrice) : cleanPrice,
     cost: Math.max(0, Number(editForm.cost) || 0),
     description: (editForm.description || '').trim(),
-    images: editForm.images.length > 0 ? [...editForm.images] : target.images,
-    image: editForm.images.length > 0 ? editForm.images[0] : target.image,
+    images: [...editForm.images],
+    image: editForm.images[0] || '',
     skus: cleanSkus,
     isPublished: newTotal > 0 ? Boolean(editForm.isPublished) : false
   }
@@ -1307,9 +1308,8 @@ const addNewSkuRow = () => {
 }
 
 const createNewProduct = async () => {
-  const defaultImg = 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=800&q=80'
-  const coverImg = newForm.images[0] || defaultImg
-  const gallery = newForm.images.length > 0 ? [...newForm.images] : [defaultImg]
+  const coverImg = newForm.images[0] || ''
+  const gallery = [...newForm.images]
   const cleanCost = Math.max(0, Number(newForm.cost) || 0)
 
   const cleanSkus = newForm.skus.map(s => ({

@@ -44,8 +44,8 @@ export default async function handler(req, res) {
         cost: Number(p.cost),
         salesCount: Number(p.sales_count || 0),
         tag: p.tag || '',
-        image: p.cover_image,
-        images: imagesMap[p.id]?.length ? imagesMap[p.id] : [p.cover_image],
+        image: p.cover_image || '',
+        images: imagesMap[p.id]?.length ? imagesMap[p.id] : (p.cover_image ? [p.cover_image] : []),
         description: p.description || '',
         isPublished: p.is_published,
         isHotRanking: p.is_hot_ranking,
@@ -97,7 +97,7 @@ export default async function handler(req, res) {
       const p = req.body
       const createdId = await withTransaction(async (client) => {
         await ensureProductsSeasonColumn(client)
-        const cover = p.image || (Array.isArray(p.images) && p.images[0]) || ''
+        const cover = Array.isArray(p.images) ? (p.images.filter(Boolean)[0] || '') : (p.image || '')
         const totalStock = (p.skus || []).reduce((sum, s) => sum + Number(s.stock || 0), 0)
         const isPublished = p.isPublished !== false && totalStock > 0
 
@@ -108,7 +108,7 @@ export default async function handler(req, res) {
         )
         const newId = rows[0].id
 
-        const imgList = Array.isArray(p.images) && p.images.length ? p.images : [cover]
+        const imgList = Array.isArray(p.images) ? p.images.filter(Boolean) : (cover ? [cover] : [])
         for (let i = 0; i < imgList.length; i++) {
           await client.query(
             `INSERT INTO product_images (product_id, image_url, is_cover, sort_order) VALUES ($1, $2, $3, $4)`,
@@ -158,7 +158,7 @@ export default async function handler(req, res) {
           return
         }
 
-        const cover = p.image || (Array.isArray(p.images) && p.images[0]) || ''
+        const cover = Array.isArray(p.images) ? (p.images.filter(Boolean)[0] || '') : (p.image || '')
         const totalStock = Array.isArray(p.skus)
           ? p.skus.reduce((sum, s) => sum + Number(s.stock || 0), 0)
           : 1
@@ -177,11 +177,12 @@ export default async function handler(req, res) {
         )
 
         if (Array.isArray(p.images)) {
+          const cleanImages = p.images.filter(Boolean)
           await client.query(`DELETE FROM product_images WHERE product_id = $1`, [prodId])
-          for (let i = 0; i < p.images.length; i++) {
+          for (let i = 0; i < cleanImages.length; i++) {
             await client.query(
               `INSERT INTO product_images (product_id, image_url, is_cover, sort_order) VALUES ($1, $2, $3, $4)`,
-              [prodId, p.images[i], i === 0, i]
+              [prodId, cleanImages[i], i === 0, i]
             )
           }
         }
