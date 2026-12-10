@@ -24,6 +24,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_TIMEOUT_M
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     return await fetch(url, {
+      cache: 'no-store',
       ...options,
       signal: controller.signal
     })

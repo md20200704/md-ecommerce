@@ -1,7 +1,8 @@
-import { query, withTransaction, verifyAuth, getClientIp, writeAuditLog, ensureProductsSeasonColumn } from './_lib/db.js'
+import { pool, query, withTransaction, verifyAuth, getClientIp, writeAuditLog, ensureProductsSeasonColumn } from './_lib/db.js'
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
     const authUser = verifyAuth(req)
     const action = req.query.action || req.body?.action
 
@@ -125,10 +126,12 @@ export default async function handler(req, res) {
         }
 
         await writeAuditLog(client, {
-          operator: authUser.name,
+          actor: authUser.name,
+          role: authUser.role,
           ip: getClientIp(req),
           action: '新增商品',
-          detail: `新增商品【${p.name}】（售價 NT$ ${p.price}，成本 NT$ ${p.cost || 0}）`
+          target: String(newId),
+          details: `新增商品【${p.name}】（售價 NT$ ${p.price}，成本 NT$ ${p.cost || 0}）`
         })
         return newId
       })
@@ -143,6 +146,9 @@ export default async function handler(req, res) {
       }
       const p = req.body
       const prodId = Number(p.id)
+      if (!Number.isFinite(prodId) || prodId <= 0) {
+        return res.status(400).json({ success: false, message: '無效的商品編號' })
+      }
 
       await withTransaction(async (client) => {
         await ensureProductsSeasonColumn(client)
@@ -202,10 +208,12 @@ export default async function handler(req, res) {
         }
 
         await writeAuditLog(client, {
-          operator: authUser.name,
+          actor: authUser.name,
+          role: authUser.role,
           ip: getClientIp(req),
           action: '更新商品資料',
-          detail: `更新商品 #${prodId}【${p.name}】與規格庫存`
+          target: String(prodId),
+          details: `更新商品 #${prodId}【${p.name}】與規格庫存`
         })
       })
 
@@ -220,10 +228,12 @@ export default async function handler(req, res) {
       const prodId = Number(req.query.id || req.body?.id)
       await query(`DELETE FROM products WHERE id = $1`, [prodId])
       await writeAuditLog(pool, {
-        operator: authUser.name,
+        actor: authUser.name,
+        role: authUser.role,
         ip: getClientIp(req),
         action: '永久刪除商品',
-        detail: `刪除商品 ID #${prodId}`
+        target: String(prodId),
+        details: `刪除商品 ID #${prodId}`
       })
       return res.status(200).json({ success: true })
     }
