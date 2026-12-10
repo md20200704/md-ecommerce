@@ -627,8 +627,13 @@
               <button type="button" class="btn btn-light border rounded-pill px-4 btn-sm" @click="showEditModal = false">
                 取消
               </button>
-              <button type="submit" form="editProductForm" class="btn btn-dark rounded-pill px-4 py-2 fw-bold btn-sm shadow-2xs">
-                ✓ 儲存商品變更
+              <button
+                type="button"
+                class="btn btn-dark rounded-pill px-4 py-2 fw-bold btn-sm shadow-2xs"
+                :disabled="isSavingEdit"
+                @click="saveEditedProduct"
+              >
+                {{ isSavingEdit ? '儲存中...' : '✓ 儲存商品變更' }}
               </button>
             </div>
           </div>
@@ -1080,6 +1085,7 @@ const filteredProducts = computed(() => {
 
 // ==================== 編輯商品邏輯 ====================
 const showEditModal = ref(false)
+const isSavingEdit = ref(false)
 const editForm = reactive({
   id: null,
   name: '',
@@ -1170,52 +1176,62 @@ const addEditSkuRow = () => {
 }
 
 const saveEditedProduct = async () => {
+  if (isSavingEdit.value) return
   const target = productStore.products.find(p => p.id === editForm.id)
   if (!target) return
 
-  target.name = editForm.name.trim()
-  target.category = editForm.category
-  target.subcategory = editForm.subcategory.trim()
-  target.seasonType = editForm.seasonType === 'OFF_SEASON' ? 'OFF_SEASON' : 'NEW'
-  target.price = Number(editForm.price) || 0
-  target.originalPrice = Number(editForm.originalPrice) > 0 ? Number(editForm.originalPrice) : target.price
-  target.cost = Math.max(0, Number(editForm.cost) || 0)
-  target.description = editForm.description.trim()
-
-  if (editForm.images.length > 0) {
-    target.images = [...editForm.images]
-    target.image = editForm.images[0]
+  if (!editForm.name.trim()) {
+    showToast('請輸入商品名稱', 'warning', '欄位未填')
+    return
   }
 
-  target.skus = editForm.skus.map(s => ({
+  const cleanSkus = editForm.skus.map(s => ({
     skuId: s.skuId,
-    color: s.color.trim() || '單一色',
-    size: s.size.trim() || 'F',
+    color: (s.color || '').trim() || '單一色',
+    size: (s.size || '').trim() || 'F',
     stock: Math.max(0, Number(s.stock) || 0)
   }))
 
-  const newTotal = (target.skus || []).reduce((sum, s) => sum + (Number(s.stock) || 0), 0)
-  target.isPublished = newTotal > 0 ? Boolean(editForm.isPublished) : false
+  const newTotal = cleanSkus.reduce((sum, s) => sum + s.stock, 0)
+  const cleanPrice = Number(editForm.price) || 0
+  const payload = {
+    ...target,
+    name: editForm.name.trim(),
+    category: editForm.category,
+    subcategory: (editForm.subcategory || '').trim(),
+    seasonType: editForm.seasonType === 'OFF_SEASON' ? 'OFF_SEASON' : 'NEW',
+    price: cleanPrice,
+    originalPrice: Number(editForm.originalPrice) > 0 ? Number(editForm.originalPrice) : cleanPrice,
+    cost: Math.max(0, Number(editForm.cost) || 0),
+    description: (editForm.description || '').trim(),
+    images: editForm.images.length > 0 ? [...editForm.images] : target.images,
+    image: editForm.images.length > 0 ? editForm.images[0] : target.image,
+    skus: cleanSkus,
+    isPublished: newTotal > 0 ? Boolean(editForm.isPublished) : false
+  }
 
+  isSavingEdit.value = true
   try {
-    await productStore.saveProduct(target, true)
+    await productStore.saveProduct(payload, true)
   } catch (err) {
     showToast(err?.message || '儲存商品失敗', 'error', '儲存失敗')
     return
+  } finally {
+    isSavingEdit.value = false
   }
 
   if (adminStore.addAuditLog) {
     adminStore.addAuditLog(
       '編輯商品資料',
-      `更新商品【${target.name}】（狀態：${target.isPublished ? '上架中' : '已下架'}，總庫存：${newTotal} 件）`
+      `更新商品【${payload.name}】（狀態：${payload.isPublished ? '上架中' : '已下架'}，總庫存：${newTotal} 件）`
     )
   }
 
   showToast(
-  `已成功儲存【${target.name}】的所有修改！${newTotal === 0 ? '\n（因總庫存為 0，系統已自動設為已下架狀態）' : ''}`,
-  'success',
-  '商品修改已儲存'
-)
+    `已成功儲存【${payload.name}】的所有修改！${newTotal === 0 ? '\n（因總庫存為 0，系統已自動設為已下架狀態）' : ''}`,
+    'success',
+    '商品修改已儲存'
+  )
   showEditModal.value = false
 }
 
