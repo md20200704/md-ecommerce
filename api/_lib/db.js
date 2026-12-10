@@ -5,10 +5,12 @@ import jwt from 'jsonwebtoken'
 const { Pool } = pg
 const globalForPg = globalThis
 const cfPoolStorage = new AsyncLocalStorage()
+const cfEnvStorage = new AsyncLocalStorage()
 
 const createPool = (max = 10) => {
-  const connStr = process.env.DATABASE_URL
-  const isHyperdrive = process.env.CF_HYPERDRIVE === '1'
+  const cfEnv = cfEnvStorage.getStore()
+  const connStr = cfEnv?.HYPERDRIVE?.connectionString || process.env.DATABASE_URL
+  const isHyperdrive = Boolean(cfEnv?.HYPERDRIVE?.connectionString) || process.env.CF_HYPERDRIVE === '1'
   return new Pool({
     connectionString: connStr,
     ssl: isHyperdrive || connStr?.includes('localhost') ? false : { rejectUnauthorized: false },
@@ -26,17 +28,19 @@ export function getPool() {
 }
 
 export async function runWithCfRequestPool(fn, context) {
-  const reqPool = createPool(3)
-  try {
-    return await cfPoolStorage.run(reqPool, fn)
-  } finally {
-    const cleanup = reqPool.end().catch(() => {})
-    if (context && typeof context.waitUntil === 'function') {
-      context.waitUntil(cleanup)
-    } else {
-      await cleanup
+  return await cfEnvStorage.run(context?.env || {}, async () => {
+    const reqPool = createPool(3)
+    try {
+      return await cfPoolStorage.run(reqPool, fn)
+    } finally {
+      const cleanup = reqPool.end().catch(() => {})
+      if (context && typeof context.waitUntil === 'function') {
+        context.waitUntil(cleanup)
+      } else {
+        await cleanup
+      }
     }
-  }
+  })
 }
 
 export const pool = new Proxy(
@@ -53,10 +57,12 @@ export const pool = new Proxy(
 const ensureCache = globalForPg.__mdEnsureCache || (globalForPg.__mdEnsureCache = {})
 
 const getJwtSecret = () => {
-  const secret = (process.env.JWT_SECRET || '').trim()
+  const cfEnv = cfEnvStorage.getStore()
+  const secret = String(cfEnv?.JWT_SECRET || process.env.JWT_SECRET || '').trim()
   if (secret) return secret
   const isProd =
     process.env.NODE_ENV === 'production' ||
+    Boolean(cfEnv?.HYPERDRIVE?.connectionString) ||
     process.env.CF_HYPERDRIVE === '1' ||
     globalThis.navigator?.userAgent === 'Cloudflare-Workers'
   if (isProd) {
@@ -274,7 +280,8 @@ export async function syncAndGetUserPointsSummary(executor, userId, fallbackUser
 }
 
 export function getCleanLinePaySite() {
-  const raw = (process.env.LINE_PAY_SITE || 'https://sandbox-api-pay.line.me').trim()
+  const cfEnv = cfEnvStorage.getStore()
+  const raw = String(cfEnv?.LINE_PAY_SITE || process.env.LINE_PAY_SITE || 'https://sandbox-api-pay.line.me').trim()
   const match = raw.match(/https?:\/\/[a-zA-Z0-9.-]+/)
   return match ? match[0] : 'https://sandbox-api-pay.line.me'
 }
