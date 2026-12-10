@@ -66,7 +66,9 @@ const getJwtSecret = () => {
     process.env.CF_HYPERDRIVE === '1' ||
     globalThis.navigator?.userAgent === 'Cloudflare-Workers'
   if (isProd) {
-    throw new Error('[Security] 正式環境未設定 JWT_SECRET 環境變數')
+    const envKeys = cfEnv ? Object.keys(cfEnv).join(', ') || '(empty)' : '(no-cfEnv)'
+    const procKeys = Object.keys(process.env || {}).join(', ') || '(empty)'
+    throw new Error(`[Security] 正式環境未設定 JWT_SECRET 環境變數 (env: ${envKeys} | proc: ${procKeys})`)
   }
   return 'md-select-dev-secret-local-only'
 }
