@@ -1,8 +1,36 @@
 import { query, withTransaction, verifyAuth } from './_lib/db.js'
 
+function getAllowedOrigins(req) {
+  const allowed = new Set([
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:4173',
+    'http://localhost:8787'
+  ])
+
+  const appBase = (process.env.APP_BASE_URL || '').trim()
+  if (appBase) {
+    try {
+      allowed.add(new URL(appBase).origin)
+    } catch {}
+  }
+
+  const host = (req.headers?.host || '').trim()
+  if (host) {
+    const proto = host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https'
+    allowed.add(`${proto}://${host}`)
+  }
+
+  return allowed
+}
+
 function handleCors(req, res) {
-  const origin = req.headers?.origin || '*'
-  res.setHeader('Access-Control-Allow-Origin', origin)
+  const reqOrigin = (req.headers?.origin || '').trim()
+  const allowed = getAllowedOrigins(req)
+
+  if (reqOrigin && allowed.has(reqOrigin)) {
+    res.setHeader('Access-Control-Allow-Origin', reqOrigin)
+  }
   res.setHeader('Vary', 'Origin')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With')

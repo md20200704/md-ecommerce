@@ -1,5 +1,5 @@
 import crypto from 'crypto'
-import { withTransaction, getClientIp, writeAuditLog, getCleanLinePaySite } from './_lib/db.js'
+import { query, withTransaction, getClientIp, writeAuditLog, getCleanLinePaySite } from './_lib/db.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -11,15 +11,47 @@ export default async function handler(req, res) {
   const LINE_PAY_SITE = getCleanLinePaySite()
 
   try {
-    const { transactionId, amount, orderId } = req.body
-    if (!transactionId || !amount) {
-      return res.status(400).json({ success: false, message: '缺少 transactionId 或 amount' })
+    const { transactionId, amount, orderId } = req.body || {}
+    const parsedAmount = Math.round(Number(amount))
+    if (!transactionId || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return res.status(400).json({ success: false, message: '缺少 transactionId 或金額格式錯誤' })
     }
 
-    const uri = `/v3/payments/${transactionId}/confirm`
+    // 1. 呼叫 LINE Pay 確認扣款前，先從資料庫驗證訂單存在、尚未付款且金額完全一致
+    let lookupOrderId = orderId ? String(orderId).trim() : ''
+    if (!lookupOrderId) {
+      const txRes = await query(
+        `SELECT order_id FROM payment_transactions WHERE transaction_id = $1 LIMIT 1`,
+        [String(transactionId)]
+      )
+      lookupOrderId = txRes.rows[0]?.order_id || ''
+    }
+
+    if (!lookupOrderId) {
+      return res.status(400).json({ success: false, message: '無法對應訂單編號，拒絕確認付款' })
+    }
+
+    const preOrderRes = await query(
+      `SELECT order_id, total_amount, payment_status FROM orders WHERE order_id = $1 LIMIT 1`,
+      [lookupOrderId]
+    )
+    const preOrder = preOrderRes.rows[0]
+    if (!preOrder) {
+      return res.status(404).json({ success: false, message: '找不到對應訂單' })
+    }
+    if (preOrder.payment_status === 'PAID') {
+      return res.status(409).json({ success: false, message: '此訂單已完成付款，請勿重複確認' })
+    }
+
+    const expectedAmount = Math.round(Number(preOrder.total_amount))
+    if (expectedAmount !== parsedAmount) {
+      return res.status(400).json({ success: false, message: '付款金額與訂單應付金額不符' })
+    }
+
+    const uri = `/v3/payments/${encodeURIComponent(String(transactionId))}/confirm`
     const nonce = crypto.randomUUID()
     const bodyString = JSON.stringify({
-      amount: Math.round(Number(amount)),
+      amount: expectedAmount,
       currency: 'TWD'
     })
 
@@ -50,7 +82,7 @@ export default async function handler(req, res) {
     }
 
     // 付款成功：以付款完成當下作為訂單成立時間 (created_at = NOW())，並原子化扣庫存、核銷優惠券與點數、清空已結帳購物車
-    const targetOrderId = orderId || data.info?.orderId
+    const targetOrderId = preOrder.order_id || data.info?.orderId
     if (targetOrderId) {
       await withTransaction(async (client) => {
         const ordRes = await client.query(`SELECT * FROM orders WHERE order_id = $1 FOR UPDATE`, [targetOrderId])
@@ -121,10 +153,12 @@ export default async function handler(req, res) {
         }
 
         await writeAuditLog(client, {
-          operator: 'LINE Pay 金流系統',
+          actor: 'LINE Pay 金流系統',
+          role: 'SYSTEM',
           ip: getClientIp(req),
           action: 'LINE Pay 付款完成',
-          detail: `訂單 #${targetOrderId} 扣款完成（序號：${transactionId}），實付 NT$ ${ord.total_amount}`
+          target: targetOrderId,
+          details: `訂單 #${targetOrderId} 扣款完成（序號：${transactionId}），實付 NT$ ${ord.total_amount}`
         })
       })
     }

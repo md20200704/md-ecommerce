@@ -24,8 +24,15 @@
             class="position-relative overflow-hidden rounded-4 bg-light cursor-zoom-in shadow-xs"
             style="aspect-ratio: 3/4;"
             @click="openLightbox"
+            @contextmenu.prevent
           >
-            <img :src="currentImage" :alt="product.name" class="w-100 h-100 object-fit-cover transition" />
+            <img
+              :src="currentImage"
+              :alt="product.name"
+              draggable="false"
+              class="w-100 h-100 object-fit-cover transition no-save-img"
+              @contextmenu.prevent
+            />
             <div
               class="position-absolute bottom-0 end-0 m-3 p-2 bg-dark text-white rounded-circle opacity-75 d-flex align-items-center justify-content-center"
               style="width: 36px; height: 36px;"
@@ -48,7 +55,13 @@
               style="width: 72px; aspect-ratio: 3/4; cursor: pointer;"
               @click="currentImage = img"
             >
-              <img :src="img" :alt="`${product.name} 商品圖 ${idx + 1}`" class="w-100 h-100 object-fit-cover" />
+              <img
+                :src="img"
+                :alt="`${product.name} 商品圖 ${idx + 1}`"
+                draggable="false"
+                class="w-100 h-100 object-fit-cover no-save-img"
+                @contextmenu.prevent
+              />
             </button>
           </div>
         </div>
@@ -88,7 +101,7 @@
           </span>
         </div>
 
-        <div v-if="product.descriptionHtml" class="small text-secondary mb-3" v-html="product.descriptionHtml"></div>
+        <div v-if="safeDescriptionHtml" class="small text-secondary mb-3" v-html="safeDescriptionHtml"></div>
         <p v-else class="text-secondary small leading-relaxed mb-4">{{ product.description }}</p>
         <hr class="border-stone-200 my-2" />
 
@@ -301,9 +314,11 @@
               :key="iIdx"
               :src="img"
               :alt="`${product.name} 顧客實拍評價 ${iIdx + 1}`"
-              class="rounded-3 object-fit-cover border cursor-pointer hover-zoom"
+              draggable="false"
+              class="rounded-3 object-fit-cover border cursor-pointer hover-zoom no-save-img"
               style="width: 76px; height: 76px;"
               @click="previewImage(img)"
+              @contextmenu.prevent
             />
           </div>
         </div>
@@ -395,8 +410,17 @@
         v-if="lightboxImg || showLightbox"
         class="md-lightbox-backdrop"
         @click="lightboxImg = null; showLightbox = false;"
+        @contextmenu.prevent
       >
-        <img :src="lightboxImg || currentImage" :alt="product.name" class="rounded-4 shadow-lg object-fit-contain" style="max-width: 90vw; max-height: 85vh;" @click.stop />
+        <img
+          :src="lightboxImg || currentImage"
+          :alt="product.name"
+          draggable="false"
+          class="rounded-4 shadow-lg object-fit-contain no-save-img"
+          style="max-width: 90vw; max-height: 85vh;"
+          @click.stop
+          @contextmenu.prevent
+        />
         <button
           type="button"
           class="btn btn-light rounded-pill px-3.5 py-1.5 font-monospace fw-bold position-fixed top-0 end-0 m-4 shadow-sm"
@@ -431,6 +455,45 @@ const adminStore = useAdminStore()
 const product = computed(() => productStore.getProductById(route.params.id))
 const productReviews = computed(() => productStore.getProductReviews(route.params.id))
 const ratingSummary = computed(() => productStore.getProductRatingSummary(route.params.id))
+
+function sanitizeHtml(rawHtml) {
+  const input = String(rawHtml || '')
+  if (!input.trim()) return ''
+
+  if (typeof DOMParser === 'undefined') {
+    return input
+      .replace(/<\s*(script|iframe|object|embed|svg|math|style|link|meta|base|form)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+      .replace(/<\s*(script|iframe|object|embed|svg|math|style|link|meta|base|form)[^>]*\/?>/gi, '')
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/(href|src)\s*=\s*(["'])\s*(?:javascript:|vbscript:|data:text\/html)[\s\S]*?\2/gi, '$1="#"')
+  }
+
+  const doc = new DOMParser().parseFromString(input, 'text/html')
+  const blockedTags = 'script,iframe,object,embed,svg,math,style,link,meta,base,form,input,textarea,button'
+  doc.querySelectorAll(blockedTags).forEach((el) => el.remove())
+
+  doc.querySelectorAll('*').forEach((el) => {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase()
+      const val = (attr.value || '').trim().toLowerCase()
+      if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') {
+        el.removeAttribute(attr.name)
+        continue
+      }
+      if ((name === 'href' || name === 'src' || name === 'xlink:href') &&
+          (val.startsWith('javascript:') || val.startsWith('vbscript:') || val.startsWith('data:text/html'))) {
+        el.removeAttribute(attr.name)
+      }
+    }
+    if (el.tagName === 'A' && el.getAttribute('target') === '_blank') {
+      el.setAttribute('rel', 'noopener noreferrer')
+    }
+  })
+
+  return doc.body.innerHTML
+}
+
+const safeDescriptionHtml = computed(() => sanitizeHtml(product.value?.descriptionHtml))
 
 const allImages = computed(() => {
   if (!product.value) return []
@@ -602,6 +665,11 @@ const handleAddToCart = () => {
 .hover-zoom:hover { transform: scale(1.05); }
 .cursor-pointer { cursor: pointer; }
 .select-none { user-select: none; }
+.no-save-img {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 
 .md-restock-backdrop {
   position: fixed;

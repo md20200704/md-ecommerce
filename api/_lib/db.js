@@ -52,7 +52,18 @@ export const pool = new Proxy(
 
 const ensureCache = globalForPg.__mdEnsureCache || (globalForPg.__mdEnsureCache = {})
 
-const getJwtSecret = () => process.env.JWT_SECRET || 'md-select-dev-secret-change-in-prod'
+const getJwtSecret = () => {
+  const secret = (process.env.JWT_SECRET || '').trim()
+  if (secret) return secret
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    process.env.CF_HYPERDRIVE === '1' ||
+    globalThis.navigator?.userAgent === 'Cloudflare-Workers'
+  if (isProd) {
+    throw new Error('[Security] 正式環境未設定 JWT_SECRET 環境變數')
+  }
+  return 'md-select-dev-secret-local-only'
+}
 const SESSION_TTL = '15m'
 
 export const query = (text, params = []) => getPool().query(text, params)
