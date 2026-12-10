@@ -26,7 +26,7 @@
         @click="openCartDrawer"
       >
         <ShoppingBag style="width: 19px; height: 19px;" class="text-dark" />
-        <span class="text-dark" style="font-size: 10.5px;">購物袋</span>
+        <span class="text-dark" style="font-size: 10.5px;">購物車</span>
         <span
           v-if="cartStore.totalBagCount > 0"
           class="position-absolute top-0 start-50 translate-middle-y badge rounded-pill bg-dark text-white font-monospace"

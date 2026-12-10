@@ -7,7 +7,7 @@
 
         <div class="p-4 border-bottom d-flex justify-content-between align-items-center">
           <div class="d-flex align-items-center gap-2">
-            <h2 class="h5 fw-bold text-dark font-serif mb-0">購物袋</h2>
+            <h2 class="h5 fw-bold text-dark font-serif mb-0">購物車</h2>
             <span class="badge bg-light text-dark border rounded-pill font-monospace" style="font-size: 11px;">
               共 {{ cartStore.totalBagCount }} 件 · 已選 {{ cartStore.totalCount }} 件
             </span>
@@ -81,7 +81,7 @@
           </div>
 
           <div v-else class="text-center py-5 text-muted small my-auto">
-            購物袋內尚無任何商品。
+            購物車內尚無任何商品。
           </div>
         </div>
 
@@ -146,7 +146,7 @@ const syncItemQuantity = (item) => {
     apiRequest('/api/cart', {
       method: 'PUT',
       body: JSON.stringify({ cartItemId: item.cartItemId, quantity: item.quantity })
-    }).catch(err => console.error('更新購物袋數量同步失敗:', err))
+    }).catch(err => console.error('更新購物車數量同步失敗:', err))
   }
 }
 

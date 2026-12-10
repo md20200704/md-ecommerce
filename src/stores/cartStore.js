@@ -25,7 +25,7 @@ export const useCartStore = defineStore('cartStore', () => {
         items.value = res.items
       }
     } catch (err) {
-      console.warn('[cartStore] 同步購物袋失敗：', err.message)
+      console.warn('[cartStore] 同步購物車失敗：', err.message)
     }
   }
 
@@ -79,11 +79,11 @@ export const useCartStore = defineStore('cartStore', () => {
           size,
           quantity: count
         })
-      }).catch(err => console.error('加入購物袋同步失敗:', err))
+      }).catch(err => console.error('加入購物車同步失敗:', err))
     }
 
     openDrawer()
-    return { success: true, message: '已加入購物袋' }
+    return { success: true, message: '已加入購物車' }
   }
 
   const addToCart = (product, skuOrColor, qtyOrSize, maybeQty) => addItem(product, skuOrColor, qtyOrSize, maybeQty)
@@ -93,7 +93,7 @@ export const useCartStore = defineStore('cartStore', () => {
     if (idx > -1) items.value.splice(idx, 1)
     if (getAuthToken()) {
       apiRequest(`/api/cart?cartItemId=${encodeURIComponent(cartItemId)}`, { method: 'DELETE' })
-        .catch(err => console.error('移除購物袋同步失敗:', err))
+        .catch(err => console.error('移除購物車同步失敗:', err))
     }
   }
 

@@ -121,7 +121,7 @@
             class="btn btn-light border btn-sm rounded-pill px-3.5 py-1.5 font-monospace position-relative text-nowrap"
             @click="openCartDrawer"
           >
-            購物袋 ({{ cartStore.totalBagCount || 0 }})
+            購物車 ({{ cartStore.totalBagCount || 0 }})
           </button>
         </div>
       </nav>

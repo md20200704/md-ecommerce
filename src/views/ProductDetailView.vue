@@ -180,7 +180,7 @@
             @click="handleAddToCart"
           >
             <ShoppingBag style="width: 18px; height: 18px;" />
-            <span>加入購物袋 (NT$ {{ (activePrice * quantity).toLocaleString() }})</span>
+            <span>加入購物車 (NT$ {{ (activePrice * quantity).toLocaleString() }})</span>
           </button>
 
           <button

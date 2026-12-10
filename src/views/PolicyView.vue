@@ -141,7 +141,7 @@
         <article class="policy-item">
           <h3 class="policy-item-title">三、付款與配送方式</h3>
           <p class="policy-item-text">
-            支援線上付款（如 LINE Pay）與指定配送方式（如超商純取貨或宅配到府，依結帳頁面顯示為準），運費與折抵金額將依購物袋與優惠／點數使用條件計算。
+            支援線上付款（如 LINE Pay）與指定配送方式（如超商純取貨或宅配到府，依結帳頁面顯示為準），運費與折抵金額將依購物車與優惠／點數使用條件計算。
           </p>
         </article>
 

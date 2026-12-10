@@ -3,7 +3,7 @@
     <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4">
       <h1 class="h4 fw-bold text-dark font-serif mb-0">填寫訂單與結帳</h1>
       <button type="button" class="btn btn-link text-secondary small text-decoration-none p-0" @click="cartStore.openDrawer()">
-        ← 返回購物袋修改勾選
+        ← 返回購物車修改勾選
       </button>
     </div>
 
@@ -11,7 +11,7 @@
       v-if="route.query.canceled === '1'"
       class="alert alert-warning rounded-4 border-warning-subtle p-3 mb-4 small font-monospace"
     >
-      ⚠️ 您已取消本次 LINE Pay 付款流程，購物袋商品已為您保留，可重新確認後再次結帳。
+      ⚠️ 您已取消本次 LINE Pay 付款流程，購物車商品已為您保留，可重新確認後再次結帳。
     </div>
 
     <div
@@ -182,7 +182,7 @@
           </div>
 
           <div v-else class="text-center py-4 text-muted small mb-4">
-            尚未勾選任何結帳商品，請返回購物袋重新勾選！
+            尚未勾選任何結帳商品，請返回購物車重新勾選！
             <div class="mt-2">
               <router-link to="/category" class="btn btn-outline-dark btn-sm rounded-pill px-3">前往選購商品</router-link>
             </div>
