@@ -66,9 +66,7 @@ const getJwtSecret = () => {
     process.env.CF_HYPERDRIVE === '1' ||
     globalThis.navigator?.userAgent === 'Cloudflare-Workers'
   if (isProd) {
-    const envKeys = cfEnv ? Object.keys(cfEnv).join(', ') || '(empty)' : '(no-cfEnv)'
-    const procKeys = Object.keys(process.env || {}).join(', ') || '(empty)'
-    throw new Error(`[Security] 正式環境未設定 JWT_SECRET 環境變數 (env: ${envKeys} | proc: ${procKeys})`)
+    throw new Error('[Security] 正式環境未設定 JWT_SECRET 環境變數')
   }
   return 'md-select-dev-secret-local-only'
 }
@@ -116,9 +114,9 @@ export function getClientIp(req) {
   return req.socket?.remoteAddress || '127.0.0.1'
 }
 
-export async function writeAuditLog(executor, { actor = '系統', role = 'SYSTEM', action = '', target = '', details = '', ip = '' }) {
+export async function writeAuditLog(_executor, { actor = '系統', role = 'SYSTEM', action = '', target = '', details = '', ip = '' }) {
   try {
-    await executor.query(
+    await getPool().query(
       `INSERT INTO audit_logs (actor, role, action, target, details, ip_address)
        VALUES ($1, $2, $3, $4, $5, $6)`,
       [actor, role, action, target, details, ip]
