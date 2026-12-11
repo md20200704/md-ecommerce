@@ -4,26 +4,7 @@ import { apiRequest } from '../services/apiClient'
 
 export const useMarketingStore = defineStore('marketing', () => {
   const banners = ref([])
-  const categoryTree = ref([
-    {
-      name: 'Top 上衣',
-      subcategories: [
-        { name: '季節精選', items: ['針織毛衣', '氣質襯衫', '修身內搭', '大學T / 衛衣'] }
-      ]
-    },
-    {
-      name: 'Outer 外套',
-      subcategories: [
-        { name: '大衣與外套', items: ['羊毛長大衣', '西裝外套', '短版夾克'] }
-      ]
-    },
-    {
-      name: 'Bottom 下身',
-      subcategories: [
-        { name: '褲裝與裙裝', items: ['直筒西裝褲', '牛仔寬褲', 'A字長裙'] }
-      ]
-    }
-  ])
+  const categoryTree = ref([])
 
   const vipTiers = ref([
     {
@@ -55,7 +36,7 @@ export const useMarketingStore = defineStore('marketing', () => {
       const res = await apiRequest('/api/marketing-cms')
       if (res.success) {
         if (Array.isArray(res.banners)) banners.value = res.banners
-        if (Array.isArray(res.categoryTree) && res.categoryTree.length > 0) {
+        if (Array.isArray(res.categoryTree)) {
           categoryTree.value = res.categoryTree
         }
         if (Array.isArray(res.vipTiers) && res.vipTiers.length > 0) {

@@ -52,21 +52,23 @@ export const useProductStore = defineStore('product', () => {
       createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
       images: Array.isArray(payload.images) ? [...payload.images] : []
     }
-    reviews.value.unshift(newRev)
-
     try {
       await apiRequest('/api/products', {
         method: 'POST',
         body: JSON.stringify({ action: 'add-review', ...newRev })
       })
+      reviews.value.unshift(newRev)
+      return {
+        success: true,
+        message: '感謝您的真實評價與穿搭分享！評價已發布至商品頁面。',
+        review: newRev
+      }
     } catch (err) {
       console.error('評價寫入資料庫失敗:', err)
-    }
-
-    return {
-      success: true,
-      message: '感謝您的真實評價與穿搭分享！評價已發布至商品頁面。',
-      review: newRev
+      return {
+        success: false,
+        message: err?.message || '評價送出失敗，請稍後再試'
+      }
     }
   }
 

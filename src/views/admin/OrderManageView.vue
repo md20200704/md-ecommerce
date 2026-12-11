@@ -61,6 +61,123 @@
       </div>
     </div>
 
+    <div
+      v-if="pendingReturnOrders.length > 0"
+      class="alert alert-danger rounded-4 border-danger-subtle p-3.5 mb-0 shadow-2xs d-flex flex-column gap-2"
+    >
+      <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+        <div class="fw-bold text-dark d-flex align-items-center gap-2 small">
+          <span>📦 售後通知：目前有 {{ pendingReturnOrders.length }} 筆訂單提出「退貨申請」，請檢視原因並審核：</span>
+        </div>
+        <button
+          type="button"
+          class="btn btn-dark btn-sm rounded-pill px-3 py-1 font-monospace"
+          style="font-size: 11px;"
+          @click="selectedStatusNode = 'RETURN'; triggerSearch()"
+        >
+          篩選查看退貨申請
+        </button>
+      </div>
+
+      <div class="d-flex flex-column gap-2 mt-1">
+        <div
+          v-for="rOrd in pendingReturnOrders"
+          :key="'ret-' + (rOrd.orderId || rOrd.id)"
+          class="bg-white rounded-3 p-2.5 px-3 border d-flex align-items-center justify-content-between flex-wrap gap-2 small"
+        >
+          <div class="font-monospace">
+            <div>
+              <strong class="text-dark">#{{ rOrd.orderId || rOrd.id }}</strong>
+              <span class="text-secondary ms-2">{{ rOrd.recipientName || rOrd.customerName }} ({{ rOrd.phone }})</span>
+              <span class="text-dark ms-2 fw-bold">NT$ {{ getOrderPaidAmount(rOrd).toLocaleString() }}</span>
+            </div>
+            <div class="text-danger mt-1">
+              退貨原因：{{ rOrd.returnRequest?.reason || '顧客申請退貨' }}
+            </div>
+            <div v-if="rOrd.returnRequest?.images?.length" class="d-flex flex-wrap gap-1.5 mt-1.5">
+              <a
+                v-for="(img, idx) in rOrd.returnRequest.images"
+                :key="idx"
+                :href="img"
+                target="_blank"
+                rel="noopener"
+                class="d-inline-block rounded-2 overflow-hidden border"
+                style="width: 44px; height: 44px;"
+              >
+                <img :src="img" class="w-100 h-100 object-fit-cover" />
+              </a>
+            </div>
+          </div>
+          <div class="d-flex align-items-center gap-2">
+            <button
+              type="button"
+              class="btn btn-danger btn-sm rounded-pill px-3 py-1 font-monospace fw-bold"
+              style="font-size: 11px;"
+              @click="handleApproveReturn(rOrd)"
+            >
+              ✓ 核准退貨 (待寄回)
+            </button>
+            <button
+              type="button"
+              class="btn btn-outline-secondary btn-sm rounded-pill px-3 py-1 font-monospace"
+              style="font-size: 11px;"
+              @click="handleRejectReturn(rOrd)"
+            >
+              駁回退貨
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="awaitingReturnReceiveOrders.length > 0"
+      class="alert alert-info rounded-4 border-info-subtle p-3.5 mb-0 shadow-2xs d-flex flex-column gap-2"
+    >
+      <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+        <div class="fw-bold text-dark d-flex align-items-center gap-2 small">
+          <span>📬 待收貨退款：目前有 {{ awaitingReturnReceiveOrders.length }} 筆已核准退貨訂單等待商家確認收到退貨包裹後進行退款：</span>
+        </div>
+        <button
+          type="button"
+          class="btn btn-dark btn-sm rounded-pill px-3 py-1 font-monospace"
+          style="font-size: 11px;"
+          @click="selectedStatusNode = 'RETURN'; triggerSearch()"
+        >
+          篩選查看待收貨
+        </button>
+      </div>
+
+      <div class="d-flex flex-column gap-2 mt-1">
+        <div
+          v-for="rOrd in awaitingReturnReceiveOrders"
+          :key="'ret-wait-' + (rOrd.orderId || rOrd.id)"
+          class="bg-white rounded-3 p-2.5 px-3 border d-flex align-items-center justify-content-between flex-wrap gap-2 small"
+        >
+          <div class="font-monospace">
+            <div>
+              <strong class="text-dark">#{{ rOrd.orderId || rOrd.id }}</strong>
+              <span class="text-secondary ms-2">{{ rOrd.recipientName || rOrd.customerName }} ({{ rOrd.phone }})</span>
+              <span class="text-dark ms-2 fw-bold">NT$ {{ getOrderPaidAmount(rOrd).toLocaleString() }}</span>
+            </div>
+            <div class="text-secondary mt-1">
+              退貨原因：{{ rOrd.returnRequest?.reason || '顧客申請退貨' }}
+            </div>
+          </div>
+          <div class="d-flex align-items-center gap-2">
+            <button
+              type="button"
+              class="btn btn-success btn-sm rounded-pill px-3 py-1 font-monospace fw-bold"
+              style="font-size: 11px;"
+              @click="handleConfirmReturnRefund(rOrd)"
+            >
+              ✓ 確認收到退貨並退款 (回補庫存)
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="card-korean p-3 p-md-4 bg-white">
       <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 pb-2 border-bottom">
         <div class="d-flex align-items-center gap-2">
@@ -247,15 +364,54 @@
                     📦 填寄件編號出貨
                   </button>
 
-                  <button
-                    v-if="ord.status === '申請取消中'"
-                    type="button"
-                    class="btn btn-danger btn-sm rounded-pill px-3.5 py-1 font-monospace fw-bold shadow-2xs"
-                    style="font-size: 11.5px;"
-                    @click.stop="handleApproveCancel(ord)"
-                  >
-                    確認取消
-                  </button>
+                  <template v-if="ord.status === '申請取消中'">
+                    <button
+                      type="button"
+                      class="btn btn-danger btn-sm rounded-pill px-3 py-1 font-monospace fw-bold shadow-2xs"
+                      style="font-size: 11.5px;"
+                      @click.stop="handleApproveCancel(ord)"
+                    >
+                      核准取消並退款
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-outline-secondary btn-sm rounded-pill px-2.5 py-1 font-monospace shadow-2xs"
+                      style="font-size: 11.5px;"
+                      @click.stop="handleRejectCancel(ord)"
+                    >
+                      駁回
+                    </button>
+                  </template>
+
+                  <template v-if="ord.status === '退貨審核中'">
+                    <button
+                      type="button"
+                      class="btn btn-danger btn-sm rounded-pill px-3 py-1 font-monospace fw-bold shadow-2xs"
+                      style="font-size: 11.5px;"
+                      @click.stop="handleApproveReturn(ord)"
+                    >
+                      核准退貨 (待寄回)
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-outline-secondary btn-sm rounded-pill px-2.5 py-1 font-monospace shadow-2xs"
+                      style="font-size: 11.5px;"
+                      @click.stop="handleRejectReturn(ord)"
+                    >
+                      駁回
+                    </button>
+                  </template>
+
+                  <template v-if="ord.status === '退貨待收貨'">
+                    <button
+                      type="button"
+                      class="btn btn-success btn-sm rounded-pill px-3 py-1 font-monospace fw-bold shadow-2xs"
+                      style="font-size: 11.5px;"
+                      @click.stop="handleConfirmReturnRefund(ord)"
+                    >
+                      確認收到退貨並退款
+                    </button>
+                  </template>
                 </div>
               </div>
 
@@ -277,8 +433,11 @@
               <div class="d-flex flex-wrap align-items-center" style="gap: 12px 20px; font-size: 12.5px;">
                 <span class="font-monospace text-secondary">
                   金流：<strong class="text-dark">{{ ord.paymentMethod || 'LINE Pay' }}</strong>
-                  <span class="ms-1 badge" :class="ord.paymentStatus === 'PAID' ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-warning-emphasis'">
-                    {{ ord.paymentStatus === 'PAID' ? '已付款' : (ord.paymentStatus || '未付款') }}
+                  <span
+                    class="ms-1 badge"
+                    :class="ord.paymentStatus === 'PAID' ? 'bg-success-subtle text-success' : ord.paymentStatus === 'REFUNDED' ? 'bg-info-subtle text-info-emphasis' : 'bg-warning-subtle text-warning-emphasis'"
+                  >
+                    {{ ord.paymentStatus === 'PAID' ? '已付款' : ord.paymentStatus === 'REFUNDED' ? '已退款' : (ord.paymentStatus || '未付款') }}
                   </span>
                 </span>
                 <span class="font-monospace text-secondary">
@@ -294,7 +453,13 @@
                   ✓ 已完成結算消費與紅利點數
                 </span>
                 <span v-else-if="ord.status === '申請取消中'" class="text-danger fw-semibold">
-                  ⏳ 顧客已提出取消申請，請盡速確認
+                  ⏳ 顧客已提出取消申請，請盡速審核
+                </span>
+                <span v-else-if="ord.status === '退貨審核中'" class="text-danger fw-semibold">
+                  📦 顧客已提出退貨申請，請檢視原因與照片後審核
+                </span>
+                <span v-else-if="ord.status === '退貨待收貨'" class="text-info-emphasis fw-semibold">
+                  📬 已核准退貨，等待商家確認收到退貨包裹後進行退款
                 </span>
                 <span v-else class="text-muted">
                   物流貨態：{{ getShippingStatusLabel(ord.shippingStatus) }}
@@ -419,6 +584,27 @@
                 <div v-if="ord.cancelReason" class="text-danger mt-1">
                   取消原因：{{ ord.cancelReason }}
                 </div>
+                <div v-if="ord.returnRequest" class="mt-2 p-2.5 rounded-3 bg-danger-subtle border border-danger-subtle text-dark">
+                  <div class="fw-bold text-danger">
+                    退貨申請原因：{{ ord.returnRequest.reason || '顧客申請退貨' }}
+                  </div>
+                  <div v-if="ord.returnRequest.createdAt" class="text-muted mt-0.5" style="font-size: 11px;">
+                    申請時間：{{ ord.returnRequest.createdAt }}
+                  </div>
+                  <div v-if="ord.returnRequest.images?.length" class="d-flex flex-wrap gap-2 mt-2">
+                    <a
+                      v-for="(img, idx) in ord.returnRequest.images"
+                      :key="idx"
+                      :href="img"
+                      target="_blank"
+                      rel="noopener"
+                      class="d-inline-block rounded-2 overflow-hidden border bg-white"
+                      style="width: 56px; height: 56px;"
+                    >
+                      <img :src="img" class="w-100 h-100 object-fit-cover" />
+                    </a>
+                  </div>
+                </div>
               </div>
 
               <div class="order-foot-actions">
@@ -459,15 +645,54 @@
                   </button>
                 </template>
 
-                <button
-                  v-if="ord.status === '申請取消中'"
-                  type="button"
-                  class="btn btn-danger btn-sm rounded-pill px-4 py-2 font-monospace fw-bold"
-                  style="font-size: 12px;"
-                  @click="handleApproveCancel(ord)"
-                >
-                  ✓ 確認取消訂單 (回補庫存)
-                </button>
+                <template v-if="ord.status === '申請取消中'">
+                  <button
+                    type="button"
+                    class="btn btn-danger btn-sm rounded-pill px-4 py-2 font-monospace fw-bold"
+                    style="font-size: 12px;"
+                    @click="handleApproveCancel(ord)"
+                  >
+                    ✓ 核准取消並退款 (回補庫存)
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm rounded-pill px-3.5 py-2 font-monospace"
+                    style="font-size: 12px;"
+                    @click="handleRejectCancel(ord)"
+                  >
+                    駁回取消申請
+                  </button>
+                </template>
+
+                <template v-if="ord.status === '退貨審核中'">
+                  <button
+                    type="button"
+                    class="btn btn-danger btn-sm rounded-pill px-4 py-2 font-monospace fw-bold"
+                    style="font-size: 12px;"
+                    @click="handleApproveReturn(ord)"
+                  >
+                    ✓ 核准退貨 (待寄回)
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm rounded-pill px-3.5 py-2 font-monospace"
+                    style="font-size: 12px;"
+                    @click="handleRejectReturn(ord)"
+                  >
+                    駁回退貨申請
+                  </button>
+                </template>
+
+                <template v-if="ord.status === '退貨待收貨'">
+                  <button
+                    type="button"
+                    class="btn btn-success btn-sm rounded-pill px-4 py-2 font-monospace fw-bold"
+                    style="font-size: 12px;"
+                    @click="handleConfirmReturnRefund(ord)"
+                  >
+                    ✓ 確認收到退貨並退款 (回補庫存)
+                  </button>
+                </template>
 
                 <button
                   v-if="ord.status === '配送中' && (ord.shippingMethod || ord.shippingType) !== 'CVS'"
@@ -551,6 +776,92 @@
       </Transition>
     </Teleport>
 
+    <!-- 退貨審核／確認收貨退款：再次確認 Modal -->
+    <Teleport to="body">
+      <Transition name="md-ship-fade">
+        <div
+          v-if="confirmReturnModalState.isOpen"
+          class="md-ship-backdrop"
+          role="dialog"
+          aria-modal="true"
+          @click.self="!confirmReturnModalState.submitting && (confirmReturnModalState.isOpen = false)"
+        >
+          <div class="md-ship-dialog">
+            <div class="md-ship-header">
+              <div>
+                <span
+                  class="md-ship-eyebrow font-monospace"
+                  :class="confirmReturnModalState.mode === 'refund' ? 'text-success' : 'text-danger'"
+                >
+                  {{ confirmReturnModalState.mode === 'refund' ? 'CONFIRM RETURN & REFUND' : 'RETURN APPROVAL' }}
+                </span>
+                <h3 class="md-ship-title font-serif">
+                  {{ confirmReturnModalState.mode === 'refund' ? '💰 確認已收到退貨並執行退款' : '⚠️ 確認核准退貨申請' }}
+                </h3>
+              </div>
+              <button
+                type="button"
+                class="md-ship-close"
+                aria-label="關閉"
+                :disabled="confirmReturnModalState.submitting"
+                @click="confirmReturnModalState.isOpen = false"
+              >
+                ×
+              </button>
+            </div>
+
+            <div class="md-ship-summary font-monospace small mb-3">
+              <div class="fw-bold text-dark mb-1">
+                訂單編號：#{{ confirmReturnModalState.order?.orderId || confirmReturnModalState.order?.id }}
+              </div>
+              <div class="text-secondary" style="font-size: 11.5px;">
+                買家：{{ confirmReturnModalState.order?.recipientName || confirmReturnModalState.order?.customerName || '會員' }}（{{ confirmReturnModalState.order?.phone || '無電話' }}）
+              </div>
+              <div class="text-dark fw-bold mt-1" style="font-size: 12px;">
+                實付金額：NT$ {{ confirmReturnModalState.order ? getOrderPaidAmount(confirmReturnModalState.order).toLocaleString() : 0 }}
+              </div>
+              <div v-if="confirmReturnModalState.order?.returnRequest?.reason" class="text-danger mt-1" style="font-size: 11.5px;">
+                退貨原因：{{ confirmReturnModalState.order.returnRequest.reason }}
+              </div>
+            </div>
+
+            <p v-if="confirmReturnModalState.mode === 'refund'" class="small text-secondary mb-4" style="line-height: 1.6;">
+              確定已實際收到退貨商品嗎？確認後將向金流執行退款（若已付款），並回補商品庫存與退還已折抵的紅利點數，此操作無法復原。
+            </p>
+            <p v-else class="small text-secondary mb-4" style="line-height: 1.6;">
+              確定要核准此筆退貨申請嗎？核准後訂單狀態將轉為「退貨待收貨」（尚不會執行退款與回補庫存），待您實際收到退貨包裹後再點擊「確認收到退貨並退款」。
+            </p>
+
+            <div class="d-flex justify-content-end gap-2 pt-1">
+              <button
+                type="button"
+                class="btn md-ship-btn-cancel rounded-pill px-4 py-2 font-monospace fw-semibold"
+                :disabled="confirmReturnModalState.submitting"
+                @click="confirmReturnModalState.isOpen = false"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                class="btn rounded-pill px-4 py-2 font-monospace fw-bold shadow-xs"
+                :class="confirmReturnModalState.mode === 'refund' ? 'btn-success' : 'btn-danger'"
+                :disabled="confirmReturnModalState.submitting"
+                @click="confirmApproveReturn"
+              >
+                {{
+                  confirmReturnModalState.submitting
+                    ? '處理中...'
+                    : confirmReturnModalState.mode === 'refund'
+                      ? '確認收到退貨並退款'
+                      : '確認核准退貨 (待寄回)'
+                }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
+
   </div>
 </template>
 
@@ -568,6 +879,14 @@ const allOrders = computed(() => adminStore.orders || [])
 
 const pendingCancelOrders = computed(() => {
   return allOrders.value.filter(o => o.status === '申請取消中')
+})
+
+const pendingReturnOrders = computed(() => {
+  return allOrders.value.filter(o => o.status === '退貨審核中')
+})
+
+const awaitingReturnReceiveOrders = computed(() => {
+  return allOrders.value.filter(o => o.status === '退貨待收貨')
 })
 
 const selectedStatusNode = ref('ALL')
@@ -635,7 +954,7 @@ const matchOrderNode = (ord, nodeKey) => {
   if (nodeKey === 'PACKING') return ['待出貨', '處理中', '已付款'].includes(st)
   if (nodeKey === 'SHIPPING') return st === '配送中'
   if (nodeKey === 'COMPLETED') return st === '已完成'
-  if (nodeKey === 'RETURN') return ['申請取消中', '已取消', '退貨審核中', '已退貨', '已退回'].includes(st)
+  if (nodeKey === 'RETURN') return ['申請取消中', '已取消', '退貨審核中', '退貨待收貨', '已退貨', '已退回'].includes(st)
   return false
 }
 
@@ -749,6 +1068,73 @@ const handleRejectCancel = async (ord) => {
       res?.message || `已駁回訂單 #${orderId} 的取消申請。`,
       res?.success !== false ? 'info' : 'error',
       '已駁回取消申請'
+    )
+  }
+}
+
+const confirmReturnModalState = reactive({
+  isOpen: false,
+  mode: 'approve',
+  order: null,
+  submitting: false
+})
+
+const handleApproveReturn = (ord) => {
+  confirmReturnModalState.mode = 'approve'
+  confirmReturnModalState.order = ord
+  confirmReturnModalState.submitting = false
+  confirmReturnModalState.isOpen = true
+}
+
+const handleConfirmReturnRefund = (ord) => {
+  confirmReturnModalState.mode = 'refund'
+  confirmReturnModalState.order = ord
+  confirmReturnModalState.submitting = false
+  confirmReturnModalState.isOpen = true
+}
+
+const confirmApproveReturn = async () => {
+  const ord = confirmReturnModalState.order
+  if (!ord || confirmReturnModalState.submitting) return
+  const orderId = ord.orderId || ord.id
+  confirmReturnModalState.submitting = true
+  try {
+    if (confirmReturnModalState.mode === 'refund') {
+      if (adminStore.confirmReturnRefundOrder) {
+        const res = await adminStore.confirmReturnRefundOrder(orderId)
+        showToast(
+          res?.message || `訂單 #${orderId} 已確認收到退貨並完成退款！`,
+          res?.success !== false ? 'success' : 'error',
+          res?.success !== false ? '已完成退貨退款' : '操作失敗'
+        )
+        if (res?.success !== false) {
+          confirmReturnModalState.isOpen = false
+        }
+      }
+    } else if (adminStore.approveReturnOrder) {
+      const res = await adminStore.approveReturnOrder(orderId)
+      showToast(
+        res?.message || `訂單 #${orderId} 已核准退貨，等待商家收到退貨後再執行退款！`,
+        res?.success !== false ? 'success' : 'error',
+        res?.success !== false ? '已核准退貨 (待收貨)' : '操作失敗'
+      )
+      if (res?.success !== false) {
+        confirmReturnModalState.isOpen = false
+      }
+    }
+  } finally {
+    confirmReturnModalState.submitting = false
+  }
+}
+
+const handleRejectReturn = async (ord) => {
+  const orderId = ord.orderId || ord.id
+  if (adminStore.rejectReturnOrder) {
+    const res = await adminStore.rejectReturnOrder(orderId)
+    showToast(
+      res?.message || `已駁回訂單 #${orderId} 的退貨申請。`,
+      res?.success !== false ? 'info' : 'error',
+      res?.success !== false ? '已駁回退貨申請' : '操作失敗'
     )
   }
 }

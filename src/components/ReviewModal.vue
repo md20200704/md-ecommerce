@@ -214,22 +214,29 @@ const closeModal = () => {
   emit('close')
 }
 
-const submitReview = () => {
-  if (!content.value.trim()) return
+const submitReview = async () => {
+  if (!content.value.trim() || isSubmitting.value) return
   isSubmitting.value = true
-  const res = productStore.addReview({
-    productId: props.productId || props.product?.id,
-    orderId: props.orderId,
-    userName: authStore.user?.name || '會員',
-    userPhone: authStore.user?.phone || '',
-    rating: currentRating.value,
-    content: content.value,
-    images: uploadedImages.value
-  })
-  isSubmitting.value = false
-  showToast(res.message, res.success !== false ? 'success' : 'error', '評價通知')
-  emit('submitted')
-  closeModal()
+  try {
+    const res = await productStore.addReview({
+      productId: props.productId || props.product?.id,
+      orderId: props.orderId,
+      userName: authStore.user?.name || '會員',
+      userPhone: authStore.user?.phone || '',
+      rating: currentRating.value,
+      content: content.value,
+      images: uploadedImages.value
+    })
+    showToast(res?.message || '感謝您的真實評價！', res?.success !== false ? 'success' : 'error', '評價通知')
+    if (res?.success !== false) {
+      emit('submitted')
+      closeModal()
+    }
+  } catch (err) {
+    showToast(err?.message || '評價送出失敗，請稍後再試', 'error', '評價通知')
+  } finally {
+    isSubmitting.value = false
+  }
 }
 </script>
 

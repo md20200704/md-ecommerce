@@ -108,7 +108,7 @@
 
               <!-- 提示文字 -->
               <div class="md-return-notice font-monospace">
-                💡 提醒：送出申請後，客服與後台將於 1-2 個工作天內審核，並派發黑貓宅配前往原收件地址取回退貨商品。
+                💡 提醒：依消保法規定，您享有商品到貨次日起 7 天鑑賞期（非試用期），請於七天內申請售後並退回商品；若有使用優惠券或紅利點數折抵，退貨完成退款後將一併退還。
               </div>
 
               <!-- 按鈕 -->
@@ -139,7 +139,10 @@
 
 <script setup>
 import { ref, computed } from 'vue'
+import { useAdminStore } from '../../stores/adminStore'
 import { showToast } from '../../composables/useToast'
+
+const adminStore = useAdminStore()
 
 const props = defineProps({
   isOpen: Boolean,
@@ -156,7 +159,7 @@ const isSubmitting = ref(false)
 const orderPaidAmount = computed(() => {
   if (!props.order) return 0
   const sub = Number(props.order.subtotal || 0)
-  const disc = Number(props.order.couponDiscount || 0) + Math.floor(Number(props.order.pointsUsed || 0) / 10)
+  const disc = Number(props.order.couponDiscount || 0) + Number(props.order.pointsUsed || 0)
   const ship = Number(props.order.shippingFee || (props.order.shippingMethod === 'CVS' ? 60 : 100))
   return Number(props.order.totalAmount || props.order.amount || Math.max(0, sub - disc) + ship)
 })
@@ -192,19 +195,35 @@ const closeModal = () => {
   emit('close')
 }
 
-const submitReturn = () => {
-  if (!detailReason.value.trim()) return
-  isSubmitting.value = true
+const submitReturn = async () => {
+  if (!detailReason.value.trim() || isSubmitting.value) return
+  const orderId = props.order?.orderId || props.order?.id
+  if (!orderId) return
 
-  setTimeout(() => {
-    isSubmitting.value = false
-    const fullReason = `[${returnReasonType.value}] ${detailReason.value.trim()}`
+  isSubmitting.value = true
+  try {
+    const cleanDetail = detailReason.value.trim()
+    const cleanType = returnReasonType.value
+    const cleanImages = [...uploadedImages.value]
+    const res = await adminStore.submitReturnRequest(orderId, {
+      reasonType: cleanType,
+      detailReason: cleanDetail,
+      images: cleanImages
+    })
+    const fullReason = `[${cleanType}] ${cleanDetail}`
     emit('submitted', {
+      id: res?.id,
+      reasonType: cleanType,
+      detailReason: cleanDetail,
       reason: fullReason,
-      images: [...uploadedImages.value]
+      images: cleanImages
     })
     closeModal()
-  }, 300)
+  } catch (err) {
+    showToast(err?.message || '退貨申請送出失敗，請稍後再試', 'error', '送出失敗')
+  } finally {
+    isSubmitting.value = false
+  }
 }
 </script>
 

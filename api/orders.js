@@ -1,4 +1,92 @@
-import { pool, query, withTransaction, verifyAuth, getClientIp, writeAuditLog, grantUserPoints, resolveVipTierCycleState, addMonthsToDate, ensureVipTierColumns, ensurePointTransactionsTable } from './_lib/db.js'
+import crypto from 'crypto'
+import { pool, query, withTransaction, verifyAuth, getClientIp, writeAuditLog, grantUserPoints, resolveVipTierCycleState, addMonthsToDate, ensureVipTierColumns, ensurePointTransactionsTable, getCleanLinePaySite } from './_lib/db.js'
+
+async function callLinePayRefundRequest(site, channelId, channelSecret, uri, bodyString) {
+  const nonce = crypto.randomUUID()
+  const signature = crypto
+    .createHmac('sha256', channelSecret)
+    .update(channelSecret + uri + bodyString + nonce)
+    .digest('base64')
+
+  const fetchOptions = {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-LINE-ChannelId': channelId,
+      'X-LINE-Authorization-Nonce': nonce,
+      'X-LINE-Authorization': signature
+    }
+  }
+  if (bodyString) {
+    fetchOptions.body = bodyString
+  }
+
+  const lineRes = await fetch(`${site}${uri}`, fetchOptions)
+  const data = await lineRes.json()
+  return { status: lineRes.status, data }
+}
+
+async function refundLinePayIfNeeded(client, orderId, ord) {
+  if (String(ord.payment_status || '').toUpperCase() !== 'PAID') {
+    return { attempted: false, refunded: false, note: '訂單尚未付款，無需呼叫金流退款' }
+  }
+  const txRes = await client.query(
+    `SELECT transaction_id, amount FROM payment_transactions WHERE order_id = $1 AND status = 'CONFIRMED' ORDER BY created_at DESC LIMIT 1`,
+    [orderId]
+  )
+  const transactionId = String(txRes.rows[0]?.transaction_id || '').trim()
+  if (!transactionId) {
+    return { attempted: false, refunded: false, note: '查無 LINE Pay 扣款紀錄（非 LINE Pay 付款或測試單）' }
+  }
+  if (!/^\d{19}$/.test(transactionId)) {
+    await client.query(
+      `UPDATE payment_transactions SET status = 'REFUNDED', return_code = 'LOCAL_SKIP', return_message = 'Non-19-digit test transaction skipped' WHERE transaction_id = $1`,
+      [transactionId]
+    )
+    return {
+      attempted: false,
+      refunded: true,
+      transactionId,
+      refundTransactionId: '',
+      refundAmount: Math.max(1, Math.round(Number(txRes.rows[0]?.amount || ord.total_amount || 0))),
+      note: '測試交易序號（非 19 碼 LINE Pay 交易），已略過外部金流並標記為已退款'
+    }
+  }
+
+  const CHANNEL_ID = process.env.LINE_PAY_CHANNEL_ID
+  const CHANNEL_SECRET = process.env.LINE_PAY_CHANNEL_SECRET
+  const LINE_PAY_SITE = getCleanLinePaySite()
+  if (!CHANNEL_ID || !CHANNEL_SECRET) {
+    throw new Error('尚未設定 LINE_PAY_CHANNEL_ID 或 LINE_PAY_CHANNEL_SECRET，無法執行 LINE Pay 退款')
+  }
+
+  const refundAmount = Math.max(1, Math.round(Number(txRes.rows[0]?.amount || ord.total_amount || 0)))
+  const uri = `/v3/payments/${encodeURIComponent(transactionId)}/refund`
+
+  // LINE Pay v3 全額退款不需傳入 refundAmount（省略 body），僅部分退款才帶入 refundAmount
+  let { status, data } = await callLinePayRefundRequest(LINE_PAY_SITE, CHANNEL_ID, CHANNEL_SECRET, uri, '')
+  if (data.returnCode === '2101' || data.returnCode === '2102') {
+    const fallbackBody = JSON.stringify({ refundAmount })
+    ;({ status, data } = await callLinePayRefundRequest(LINE_PAY_SITE, CHANNEL_ID, CHANNEL_SECRET, uri, fallbackBody))
+  }
+
+  if (data.returnCode !== '0000' && data.returnCode !== '1165') {
+    throw new Error(`LINE Pay 退款失敗 (${data.returnCode || status})：${data.returnMessage || '請稍後再試'} [tx:${transactionId}]`)
+  }
+
+  await client.query(
+    `UPDATE payment_transactions SET status = 'REFUNDED', return_code = $2, return_message = $3, raw_response = $4::jsonb WHERE transaction_id = $1`,
+    [transactionId, data.returnCode, data.returnMessage || 'Refunded', JSON.stringify(data)]
+  )
+
+  return {
+    attempted: true,
+    refunded: true,
+    transactionId,
+    refundTransactionId: data.info?.refundTransactionId ? String(data.info.refundTransactionId) : '',
+    refundAmount
+  }
+}
 
 function formatTaipeiDateTime(val) {
   if (!val) return ''
@@ -17,6 +105,35 @@ function formatTaipeiDateTime(val) {
   return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}`
 }
 
+function getTaipeiYmd(val = new Date()) {
+  const date = val instanceof Date ? val : new Date(val)
+  if (Number.isNaN(date.getTime())) return ''
+  const parts = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(date)
+  const map = Object.fromEntries(parts.map(p => [p.type, p.value]))
+  return `${map.year}-${map.month}-${map.day}`
+}
+
+function getReturnDeadlineYmd(ord) {
+  const base = ord?.logistics_updated_at || ord?.created_at
+  const baseYmd = getTaipeiYmd(base)
+  if (!baseYmd) return ''
+  const [y, m, d] = baseYmd.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d + 7))
+  return dt.toISOString().slice(0, 10)
+}
+
+function isWithinSevenDayReturnWindow(ord) {
+  const deadline = getReturnDeadlineYmd(ord)
+  if (!deadline) return true
+  const today = getTaipeiYmd(new Date())
+  return today <= deadline
+}
+
 function isOrderOwnedByUser(ord, authUser) {
   if (!ord || !authUser) return false
   if (authUser.role === 'ADMIN') return true
@@ -27,6 +144,7 @@ function isOrderOwnedByUser(ord, authUser) {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
     const authUser = verifyAuth(req)
     if (!authUser) {
       return res.status(401).json({ success: false, message: '請先登入' })
@@ -76,7 +194,7 @@ export default async function handler(req, res) {
       if (orderIds.length > 0) {
         const [itemsRes, retRes] = await Promise.all([
           query(`SELECT * FROM order_items WHERE order_id = ANY($1::varchar[])`, [orderIds]),
-          query(`SELECT * FROM order_returns WHERE order_id = ANY($1::varchar[])`, [orderIds])
+          query(`SELECT * FROM order_returns WHERE order_id = ANY($1::varchar[]) ORDER BY created_at ASC`, [orderIds])
         ])
         for (const it of itemsRes.rows) {
           if (!itemsMap[it.order_id]) itemsMap[it.order_id] = []
@@ -97,6 +215,8 @@ export default async function handler(req, res) {
           returnsMap[r.order_id] = {
             id: r.id,
             status: r.status,
+            reasonType: r.reason_type,
+            detailReason: r.detail_reason,
             reason: `[${r.reason_type}] ${r.detail_reason}`,
             images: Array.isArray(r.images_json) ? r.images_json : [],
             createdAt: formatTaipeiDateTime(r.created_at)
@@ -132,6 +252,8 @@ export default async function handler(req, res) {
         trackingNumber: o.tracking_number || '',
         cancelReason: o.cancel_reason || '',
         returnRequest: returnsMap[o.order_id] || null,
+        deliveredAt: formatTaipeiDateTime(o.logistics_updated_at || o.created_at),
+        returnDeadline: getReturnDeadlineYmd(o),
         createdAt: formatTaipeiDateTime(o.created_at),
         items: itemsMap[o.order_id] || []
       }))
@@ -147,7 +269,7 @@ export default async function handler(req, res) {
         const { rows } = await query(`SELECT status, user_id, email FROM orders WHERE order_id = $1`, [orderId])
         if (!rows[0]) return res.status(404).json({ success: false, message: '找不到該筆訂單' })
         if (!isOrderOwnedByUser(rows[0], authUser)) return res.status(403).json({ success: false, message: '無權操作此訂單' })
-        if (!['待出貨', '處理中', '已付款'].includes(rows[0].status)) {
+        if (!['待出貨', '處理中', '已付款', '已建立'].includes(rows[0].status)) {
           return res.status(400).json({ success: false, message: '此訂單無法直接申請取消' })
         }
         await query(
@@ -166,12 +288,22 @@ export default async function handler(req, res) {
       if (action === 'approve-cancel') {
         if (authUser.role !== 'ADMIN') return res.status(403).json({ success: false, message: '無權限' })
 
-        const pointsRefunded = await withTransaction(async (client) => {
+        const outcome = await withTransaction(async (client) => {
           const ordRes = await client.query(`SELECT * FROM orders WHERE order_id = $1 FOR UPDATE`, [orderId])
           const ord = ordRes.rows[0]
           if (!ord) throw new Error('找不到該筆訂單')
+          if (ord.status === '已取消') throw new Error('此訂單已取消，請勿重複處理')
 
-          await client.query(`UPDATE orders SET status = '已取消', cancelled_at = NOW() WHERE order_id = $1`, [orderId])
+          const refundInfo = await refundLinePayIfNeeded(client, orderId, ord)
+
+          await client.query(
+            `UPDATE orders
+             SET status = '已取消',
+                 cancelled_at = NOW(),
+                 payment_status = CASE WHEN $2 THEN 'REFUNDED' ELSE payment_status END
+             WHERE order_id = $1`,
+            [orderId, refundInfo.refunded]
+          )
 
           const itemsRes = await client.query(`SELECT * FROM order_items WHERE order_id = $1`, [orderId])
           for (const item of itemsRes.rows) {
@@ -184,7 +316,7 @@ export default async function handler(req, res) {
                 await client.query(
                   `INSERT INTO stock_logs (id, sku_id, product_name, change_qty, after_stock, reason, operator)
                    VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-                  ['LOG-' + Date.now().toString().slice(-6), item.sku_id, `${item.name} (${item.color}/${item.size})`, item.quantity, skuUpd.rows[0].stock, `核准取消回補 (訂單 ${orderId})`, authUser.name]
+                  ['LOG-' + Date.now().toString().slice(-6) + Math.floor(Math.random() * 10), item.sku_id, `${item.name} (${item.color}/${item.size})`, item.quantity, skuUpd.rows[0].stock, `核准取消回補 (訂單 ${orderId})`, authUser.name]
                 )
               }
             }
@@ -202,18 +334,35 @@ export default async function handler(req, res) {
             await grantUserPoints(client, { userId: ord.user_id, orderId: `${orderId}-REFUND`, points: pts })
           }
 
+          let couponRestored = false
+          if (ord.user_coupon_id) {
+            const cpnRes = await client.query(
+              `UPDATE user_coupons
+               SET is_used = FALSE, used_at = NULL
+               WHERE instance_id = $1 AND is_used = TRUE`,
+              [ord.user_coupon_id]
+            )
+            couponRestored = cpnRes.rowCount > 0
+          }
+
           await writeAuditLog(client, {
-            operator: authUser.name,
+            actor: authUser.name,
+            role: authUser.role,
             ip: getClientIp(req),
             action: '後台核准取消訂單',
-            detail: `核准取消 #${orderId}，庫存與 ${pts} 點紅利已自動回補`
+            target: orderId,
+            details: `核准取消 #${orderId}，庫存與 ${pts} 點紅利已回補${couponRestored ? '，優惠券已退還' : ''}${refundInfo.refunded ? `，LINE Pay 已退款 NT$ ${refundInfo.refundAmount}（退款序號：${refundInfo.refundTransactionId || refundInfo.transactionId}）` : ''}`
           })
-          return pts
+          return { pts, couponRestored, refundInfo }
         })
 
+        const refundMsg = outcome.refundInfo.refunded
+          ? `，已完成 LINE Pay 退款 NT$ ${outcome.refundInfo.refundAmount}${outcome.refundInfo.refundTransactionId ? `（序號：${outcome.refundInfo.refundTransactionId}）` : ''}`
+          : (outcome.refundInfo.note ? `（${outcome.refundInfo.note}）` : '')
         return res.status(200).json({
           success: true,
-          message: `已核准取消訂單 #${orderId}，庫存已回補${pointsRefunded > 0 ? `並退還 ${pointsRefunded} 點紅利` : ''}。`
+          refund: outcome.refundInfo,
+          message: `已核准取消訂單 #${orderId}，庫存已回補${outcome.pts > 0 ? `、退還 ${outcome.pts} 點紅利` : ''}${outcome.couponRestored ? '、退還優惠券' : ''}${refundMsg}。`
         })
       }
 
@@ -442,6 +591,7 @@ export default async function handler(req, res) {
             `UPDATE orders
              SET status = '已完成',
                  shipping_status = CASE WHEN shipping_method = 'CVS' THEN 'PICKED_UP' ELSE shipping_status END,
+                 logistics_updated_at = COALESCE(logistics_updated_at, NOW()),
                  earned_points = $2,
                  rewards_settled = TRUE
              WHERE order_id = $1`,
@@ -464,9 +614,14 @@ export default async function handler(req, res) {
         const { reasonType, detailReason, images = [] } = req.body
         const retId = 'RET-' + Date.now().toString().slice(-6)
         await withTransaction(async (client) => {
-          const ordRes = await client.query(`SELECT user_id, email FROM orders WHERE order_id = $1 FOR UPDATE`, [orderId])
-          if (!ordRes.rows[0]) throw new Error('找不到該筆訂單')
-          if (!isOrderOwnedByUser(ordRes.rows[0], authUser)) throw new Error('無權操作此訂單')
+          const ordRes = await client.query(`SELECT user_id, email, status, logistics_updated_at, created_at FROM orders WHERE order_id = $1 FOR UPDATE`, [orderId])
+          const ord = ordRes.rows[0]
+          if (!ord) throw new Error('找不到該筆訂單')
+          if (!isOrderOwnedByUser(ord, authUser)) throw new Error('無權操作此訂單')
+          if (ord.status !== '已完成') throw new Error('僅已完成的訂單可申請退貨')
+          if (!isWithinSevenDayReturnWindow(ord)) {
+            throw new Error(`已超過商品到貨次日起 7 天鑑賞期（申請截止日：${getReturnDeadlineYmd(ord)}），無法申請退貨`)
+          }
           await client.query(`UPDATE orders SET status = '退貨審核中' WHERE order_id = $1`, [orderId])
           await client.query(
             `INSERT INTO order_returns (id, order_id, user_id, reason_type, detail_reason, images_json)
@@ -481,6 +636,152 @@ export default async function handler(req, res) {
           })
         })
         return res.status(201).json({ success: true, id: retId, message: '退貨申請已送出' })
+      }
+
+      if (action === 'approve-return') {
+        if (authUser.role !== 'ADMIN') return res.status(403).json({ success: false, message: '無權限' })
+
+        await withTransaction(async (client) => {
+          const ordRes = await client.query(`SELECT status FROM orders WHERE order_id = $1 FOR UPDATE`, [orderId])
+          const ord = ordRes.rows[0]
+          if (!ord) throw new Error('找不到該筆訂單')
+          if (ord.status === '已退貨') throw new Error('此訂單已完成退貨退款，請勿重複處理')
+          if (ord.status === '退貨待收貨') throw new Error('此訂單已核准退貨，等待確認收貨後即可退款')
+
+          await client.query(`UPDATE orders SET status = '退貨待收貨' WHERE order_id = $1`, [orderId])
+          await client.query(`UPDATE order_returns SET status = 'APPROVED' WHERE order_id = $1`, [orderId])
+
+          await writeAuditLog(client, {
+            actor: authUser.name,
+            role: authUser.role,
+            ip: getClientIp(req),
+            action: '後台核准退貨申請（待收貨）',
+            target: orderId,
+            details: `核准退貨申請 #${orderId}，等待買家寄回商品並確認收貨後執行退款`
+          })
+        })
+
+        return res.status(200).json({
+          success: true,
+          message: `已核准訂單 #${orderId} 的退貨申請！請於實際收到退回商品後再點擊「確認收到退貨並退款」。`
+        })
+      }
+
+      if (action === 'confirm-return-refund') {
+        if (authUser.role !== 'ADMIN') return res.status(403).json({ success: false, message: '無權限' })
+
+        const outcome = await withTransaction(async (client) => {
+          const ordRes = await client.query(`SELECT * FROM orders WHERE order_id = $1 FOR UPDATE`, [orderId])
+          const ord = ordRes.rows[0]
+          if (!ord) throw new Error('找不到該筆訂單')
+          if (ord.status === '已退貨') throw new Error('此訂單已完成退貨退款，請勿重複處理')
+
+          const refundInfo = await refundLinePayIfNeeded(client, orderId, ord)
+
+          await client.query(
+            `UPDATE orders
+             SET status = '已退貨',
+                 payment_status = CASE WHEN $2 THEN 'REFUNDED' ELSE payment_status END
+             WHERE order_id = $1`,
+            [orderId, refundInfo.refunded]
+          )
+          await client.query(`UPDATE order_returns SET status = 'REFUNDED' WHERE order_id = $1`, [orderId])
+
+          const itemsRes = await client.query(`SELECT * FROM order_items WHERE order_id = $1`, [orderId])
+          for (const item of itemsRes.rows) {
+            if (item.sku_id) {
+              const skuUpd = await client.query(
+                `UPDATE product_skus SET stock = stock + $2 WHERE sku_id = $1 RETURNING stock`,
+                [item.sku_id, item.quantity]
+              )
+              if (skuUpd.rows[0]) {
+                await client.query(
+                  `INSERT INTO stock_logs (id, sku_id, product_name, change_qty, after_stock, reason, operator)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                  ['LOG-' + Date.now().toString().slice(-6) + Math.floor(Math.random() * 10), item.sku_id, `${item.name} (${item.color}/${item.size})`, item.quantity, skuUpd.rows[0].stock, `確認收到退貨回補 (訂單 ${orderId})`, authUser.name]
+                )
+              }
+            }
+            if (item.product_id) {
+              await client.query(
+                `UPDATE products SET sales_count = GREATEST(0, sales_count - $2), is_published = TRUE WHERE id = $1`,
+                [item.product_id, item.quantity]
+              )
+            }
+          }
+
+          let targetUserId = ord.user_id
+          if (!targetUserId && ord.email) {
+            const uRes = await client.query(`SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`, [ord.email])
+            targetUserId = uRes.rows[0]?.id || null
+          }
+
+          const usedPts = Number(ord.points_used || 0)
+          if (usedPts > 0 && targetUserId) {
+            await client.query(`UPDATE users SET points = points + $2 WHERE id = $1`, [targetUserId, usedPts])
+            await grantUserPoints(client, { userId: targetUserId, orderId: `${orderId}-RET-REFUND`, points: usedPts })
+          }
+
+          let couponRestored = false
+          if (ord.user_coupon_id) {
+            const cpnRes = await client.query(
+              `UPDATE user_coupons
+               SET is_used = FALSE, used_at = NULL
+               WHERE instance_id = $1 AND is_used = TRUE`,
+              [ord.user_coupon_id]
+            )
+            couponRestored = cpnRes.rowCount > 0
+          }
+
+          if (ord.rewards_settled && targetUserId) {
+            const earnedPts = Number(ord.earned_points || 0)
+            const amt = Number(ord.total_amount || 0)
+            await client.query(
+              `UPDATE users
+               SET points = GREATEST(0, points - $2),
+                   total_spent = GREATEST(0, total_spent - $3),
+                   cycle_spent = GREATEST(0, cycle_spent - $3)
+               WHERE id = $1`,
+              [targetUserId, earnedPts, amt]
+            )
+          }
+
+          await writeAuditLog(client, {
+            actor: authUser.name,
+            role: authUser.role,
+            ip: getClientIp(req),
+            action: '後台確認收到退貨並完成退款',
+            target: orderId,
+            details: `確認收到退貨 #${orderId}，庫存已回補${usedPts > 0 ? `，退還 ${usedPts} 點紅利` : ''}${couponRestored ? '，優惠券已退還' : ''}${refundInfo.refunded ? `，LINE Pay 已退款 NT$ ${refundInfo.refundAmount}（退款序號：${refundInfo.refundTransactionId || refundInfo.transactionId}）` : ''}`
+          })
+          return { usedPts, couponRestored, refundInfo }
+        })
+
+        const refundMsg = outcome.refundInfo.refunded
+          ? `，已完成 LINE Pay 退款 NT$ ${outcome.refundInfo.refundAmount}${outcome.refundInfo.refundTransactionId ? `（序號：${outcome.refundInfo.refundTransactionId}）` : ''}`
+          : (outcome.refundInfo.note ? `（${outcome.refundInfo.note}）` : '')
+        return res.status(200).json({
+          success: true,
+          refund: outcome.refundInfo,
+          message: `已確認收到訂單 #${orderId} 退貨並完成退款，庫存已回補${outcome.usedPts > 0 ? `、退還 ${outcome.usedPts} 點紅利` : ''}${outcome.couponRestored ? '、退還優惠券' : ''}${refundMsg}。`
+        })
+      }
+
+      if (action === 'reject-return') {
+        if (authUser.role !== 'ADMIN') return res.status(403).json({ success: false, message: '無權限' })
+        await withTransaction(async (client) => {
+          await client.query(`UPDATE orders SET status = '已完成' WHERE order_id = $1`, [orderId])
+          await client.query(`UPDATE order_returns SET status = 'REJECTED' WHERE order_id = $1`, [orderId])
+          await writeAuditLog(client, {
+            actor: authUser.name,
+            role: authUser.role,
+            ip: getClientIp(req),
+            action: '後台駁回退貨申請',
+            target: orderId,
+            details: `訂單 #${orderId} 退貨申請已駁回，恢復為已完成`
+          })
+        })
+        return res.status(200).json({ success: true, message: `已駁回訂單 #${orderId} 的退貨申請` })
       }
     }
 

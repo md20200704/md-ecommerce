@@ -162,6 +162,16 @@
                   >
                     ✓ 完成訂單
                   </button>
+
+                  <button
+                    v-if="ord.status === '已完成' && !ord.returnRequest && isWithinReturnPeriod(ord)"
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm rounded-pill px-3 py-1 font-monospace"
+                    style="font-size: 11.5px;"
+                    @click.stop="openReturnModal(ord)"
+                  >
+                    申請退貨
+                  </button>
                 </div>
 
                 <div class="expand-toggle-pill font-monospace">
@@ -190,12 +200,21 @@
               </div>
 
               <div class="font-monospace" style="font-size: 12px;">
-                <span v-if="ord.rewardsSettled" class="text-success fw-semibold">
-                  ✓ 已計入累積消費 NT$ {{ getOrderPaidAmount(ord).toLocaleString() }}
-                  <template v-if="ord.earnedPoints"> (+{{ ord.earnedPoints }} 點紅利)</template>
+                <span v-if="ord.status === '已退貨'" class="text-danger fw-semibold">
+                  ↩ 已收到退貨商品並完成退款處理
+                </span>
+                <span v-else-if="ord.status === '退貨待收貨'" class="text-info-emphasis fw-semibold">
+                  📬 商家已核准退貨，請寄回商品待商家收貨確認後退款
+                </span>
+                <span v-else-if="ord.status === '退貨審核中'" class="text-warning-emphasis fw-semibold">
+                  ⏳ 退貨申請審核中，請靜候商家確認
                 </span>
                 <span v-else-if="ord.status === '已取消' || ord.status === '申請取消中'" class="text-danger fw-semibold">
                   {{ ord.status === '申請取消中' ? '⏳ 已通知商家審核取消申請中' : '✕ 訂單已取消' }}
+                </span>
+                <span v-else-if="ord.rewardsSettled" class="text-success fw-semibold">
+                  ✓ 已計入累積消費 NT$ {{ getOrderPaidAmount(ord).toLocaleString() }}
+                  <template v-if="ord.earnedPoints"> (+{{ ord.earnedPoints }} 點紅利)</template>
                 </span>
                 <span v-else class="text-muted">
                   點擊下方「完成訂單」後即計入累積消費與紅利點數
@@ -404,21 +423,44 @@
                 </button>
 
                 <button
-                  v-if="ord.status === '已完成' && !ord.returnRequest"
+                  v-if="ord.status === '已完成' && !ord.returnRequest && isWithinReturnPeriod(ord)"
                   type="button"
                   class="btn btn-outline-secondary btn-sm rounded-pill px-4 py-2 font-monospace flex-grow-1 flex-sm-grow-0"
                   style="font-size: 11.5px;"
                   @click="openReturnModal(ord)"
                 >
-                  申請退貨 / 售後服務
+                  申請退貨 / 售後服務（鑑賞期至 {{ getOrderReturnDeadline(ord) }}）
                 </button>
 
                 <span
+                  v-else-if="ord.status === '已完成' && !ord.returnRequest"
+                  class="badge bg-light text-muted border rounded-pill px-3.5 py-2 font-monospace"
+                  style="font-size: 11px;"
+                >
+                  已超過 7 天鑑賞期（截止日：{{ getOrderReturnDeadline(ord) }}）
+                </span>
+
+                <span
                   v-else-if="ord.returnRequest"
-                  class="badge bg-secondary-subtle text-secondary border rounded-pill px-3.5 py-2 font-monospace"
+                  class="badge rounded-pill px-3.5 py-2 font-monospace border"
+                  :class="ord.status === '已退貨' || ord.returnRequest.status === 'REFUNDED'
+                    ? 'bg-success-subtle text-success border-success-subtle'
+                    : ord.status === '退貨待收貨' || ord.returnRequest.status === 'APPROVED'
+                      ? 'bg-info-subtle text-info-emphasis border-info-subtle'
+                      : ord.returnRequest.status === 'REJECTED'
+                        ? 'bg-danger-subtle text-danger border-danger-subtle'
+                        : 'bg-secondary-subtle text-secondary'"
                   style="font-size: 11.5px;"
                 >
-                  📦 已提出退貨申請 (客服審核中)
+                  {{
+                    ord.status === '已退貨' || ord.returnRequest.status === 'REFUNDED'
+                      ? '✓ 已收到退貨並完成退款'
+                      : ord.status === '退貨待收貨' || ord.returnRequest.status === 'APPROVED'
+                        ? '📬 已核准退貨 (待商家收貨確認退款)'
+                        : ord.returnRequest.status === 'REJECTED'
+                          ? '✕ 退貨申請已駁回'
+                          : '📦 已提出退貨申請 (客服審核中)'
+                  }}
                 </span>
               </div>
             </div>
@@ -541,7 +583,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { Layers, Package, Truck, CheckCircle2, RotateCcw, ChevronDown } from 'lucide-vue-next'
 import ReviewModal from '../ReviewModal.vue'
 import ReturnModal from './ReturnModal.vue'
@@ -556,6 +598,33 @@ const adminStore = useAdminStore()
 const productStore = useProductStore()
 
 const currentUser = computed(() => authStore.user || {})
+
+const refreshMemberOrders = () => {
+  if (typeof adminStore.fetchOrders === 'function') {
+    adminStore.fetchOrders()
+  }
+}
+
+const handleVisibilityOrFocus = () => {
+  if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+    refreshMemberOrders()
+  }
+}
+
+onMounted(() => {
+  refreshMemberOrders()
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', handleVisibilityOrFocus)
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus)
+  }
+})
+
+onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('focus', handleVisibilityOrFocus)
+    document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
+  }
+})
 
 const userOrders = computed(() => {
   const allOrders = adminStore.orders || []
@@ -670,6 +739,33 @@ const getOrderTotalQty = (ord) => {
   return (ord.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 1), 0)
 }
 
+const getTaipeiYmd = (val = new Date()) => {
+  const date = val instanceof Date ? val : new Date(String(val).replace(' ', 'T'))
+  if (Number.isNaN(date.getTime())) return ''
+  const parts = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(date)
+  const map = Object.fromEntries(parts.map(p => [p.type, p.value]))
+  return `${map.year}-${map.month}-${map.day}`
+}
+
+const getOrderReturnDeadline = (ord) => {
+  if (ord?.returnDeadline) return ord.returnDeadline
+  const base = ord?.deliveredAt || ord?.logisticsUpdatedAt || ord?.createdAt || ord?.date
+  const baseYmd = getTaipeiYmd(base) || getTaipeiYmd(new Date())
+  const [y, m, d] = baseYmd.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + 7)).toISOString().slice(0, 10)
+}
+
+const isWithinReturnPeriod = (ord) => {
+  const deadline = getOrderReturnDeadline(ord)
+  if (!deadline) return true
+  return getTaipeiYmd(new Date()) <= deadline
+}
+
 const orderFlowNodes = [
   { key: 'ALL', label: '全部訂單', sublabel: '所有交易紀錄', icon: Layers },
   { key: 'PACKING', label: '待出貨', sublabel: '未出貨可取消', icon: Package },
@@ -684,7 +780,7 @@ const matchOrderNode = (ord, nodeKey) => {
   if (nodeKey === 'PACKING') return ['待出貨', '處理中', '已付款'].includes(st)
   if (nodeKey === 'SHIPPING') return st === '配送中'
   if (nodeKey === 'COMPLETED') return st === '已完成'
-  if (nodeKey === 'RETURN') return ['申請取消中', '已取消', '退貨審核中', '已退貨'].includes(st)
+  if (nodeKey === 'RETURN') return ['申請取消中', '已取消', '退貨審核中', '退貨待收貨', '已退貨'].includes(st)
   return false
 }
 
@@ -747,10 +843,17 @@ const submitCancelOrderRequest = async () => {
 
   if (typeof adminStore.requestCancelOrder === 'function') {
     const res = await adminStore.requestCancelOrder(orderId, cleanReason)
+    if (res?.success === false) {
+      cancelModalState.isSubmitting = false
+      showToast(res?.message || '取消申請送出失敗，請稍後再試', 'error', '申請失敗')
+      return
+    }
+    ord.status = '申請取消中'
+    ord.cancelReason = cleanReason
     showToast(
       res?.message || `已送出訂單 #${orderId} 的取消申請！`,
-      res?.success !== false ? 'success' : 'error',
-      res?.success !== false ? '已送出取消申請' : '申請失敗'
+      'success',
+      '已送出取消申請'
     )
   } else {
     ord.status = '申請取消中'
@@ -786,6 +889,9 @@ const confirmOrderCompleted = async (ord) => {
     ord.status = '已完成'
     ord.totalAmount = paidAmt
     ord.rewardsSettled = true
+    if (!ord.returnDeadline) {
+      ord.returnDeadline = getOrderReturnDeadline(ord)
+    }
     if (res?.earnedPoints !== undefined) {
       ord.earnedPoints = Number(res.earnedPoints || 0)
     }
@@ -823,7 +929,7 @@ const onReturnSubmitted = (payload) => {
 
   ord.status = '退貨審核中'
   ord.returnRequest = {
-    id: 'RET-' + Date.now().toString().slice(-6),
+    id: payload.id || ('RET-' + Date.now().toString().slice(-6)),
     status: 'PENDING',
     reason: payload.reason,
     images: payload.images || [],
@@ -851,7 +957,8 @@ const reviewModalState = reactive({
   orderId: '',
   productId: 1,
   product: null,
-  item: null
+  item: null,
+  targetItem: null
 })
 
 const openReviewModal = (item, ord) => {
@@ -865,6 +972,7 @@ const openReviewModal = (item, ord) => {
   reviewModalState.orderId = String(ord.orderId || ord.id)
   reviewModalState.productId = Number(prodId)
   reviewModalState.product = prodObj
+  reviewModalState.targetItem = item
   reviewModalState.item = {
     ...item,
     image: getItemImage(item)
@@ -873,8 +981,18 @@ const openReviewModal = (item, ord) => {
 }
 
 const onReviewSubmitted = () => {
-  if (reviewModalState.item) {
-    reviewModalState.item.reviewed = true
+  if (reviewModalState.targetItem) {
+    reviewModalState.targetItem.reviewed = true
+  }
+  const targetOrder = (adminStore.orders || []).find(
+    o => String(o.orderId || o.id) === String(reviewModalState.orderId)
+  )
+  if (targetOrder && Array.isArray(targetOrder.items)) {
+    targetOrder.items.forEach(it => {
+      if (Number(getItemProductId(it)) === Number(reviewModalState.productId)) {
+        it.reviewed = true
+      }
+    })
   }
   reviewModalState.isOpen = false
 }

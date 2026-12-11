@@ -72,7 +72,7 @@ export const useAdminStore = defineStore('admin', () => {
         method: 'POST',
         body: JSON.stringify({ action: 'approve-cancel', orderId })
       })
-      await Promise.all([fetchOrders(), productStore.fetchProducts(), authStore.initSession(), fetchLogs()])
+      await Promise.all([fetchOrders(), productStore.fetchProducts(), authStore.initSession(true), fetchLogs()])
       return res
     } catch (err) {
       return { success: false, message: err.message }
@@ -152,6 +152,45 @@ export const useAdminStore = defineStore('admin', () => {
     return res
   }
 
+  const approveReturnOrder = async (orderId) => {
+    try {
+      const res = await apiRequest('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'approve-return', orderId })
+      })
+      await Promise.all([fetchOrders(), fetchLogs()])
+      return res
+    } catch (err) {
+      return { success: false, message: err.message }
+    }
+  }
+
+  const confirmReturnRefundOrder = async (orderId) => {
+    try {
+      const res = await apiRequest('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'confirm-return-refund', orderId })
+      })
+      await Promise.all([fetchOrders(), productStore.fetchProducts(), authStore.initSession(true), fetchLogs(), authStore.fetchMemberList()])
+      return res
+    } catch (err) {
+      return { success: false, message: err.message }
+    }
+  }
+
+  const rejectReturnOrder = async (orderId) => {
+    try {
+      const res = await apiRequest('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'reject-return', orderId })
+      })
+      await Promise.all([fetchOrders(), fetchLogs()])
+      return res
+    } catch (err) {
+      return { success: false, message: err.message }
+    }
+  }
+
   const addAuditLog = (action, detail) => {
     auditLogs.value.unshift({
       id: 'AUD-' + Date.now().toString().slice(-6),
@@ -180,6 +219,9 @@ export const useAdminStore = defineStore('admin', () => {
     updateShippingStatus,
     completeOrder,
     submitReturnRequest,
+    approveReturnOrder,
+    confirmReturnRefundOrder,
+    rejectReturnOrder,
     addAuditLog
   }
 })
