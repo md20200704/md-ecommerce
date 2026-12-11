@@ -1,5 +1,12 @@
 <template>
   <div class="d-flex flex-column gap-3 gap-md-4">
+    <div
+      v-if="route.query.canceled === '1'"
+      class="alert alert-warning rounded-4 border-warning-subtle p-3 mb-0 small font-monospace"
+    >
+      ⚠️ 您已取消本次 LINE Pay 付款流程，該筆訂單仍保留為「待付款」，可隨時點擊「立即付款」完成交易。
+    </div>
+
     <!-- 1. 訂單狀態流程篩選條 -->
     <div class="profile-card">
       <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 pb-2 border-bottom">
@@ -136,6 +143,17 @@
               <div class="order-actions-row">
                 <div v-if="!isOrderExpanded(ord.orderId || ord.id)" class="header-quick-actions" @click.stop>
                   <button
+                    v-if="ord.status === '待付款'"
+                    type="button"
+                    class="btn btn-dark btn-sm rounded-pill px-3 py-1 font-monospace fw-bold"
+                    style="font-size: 11.5px;"
+                    :disabled="repayingOrderId === (ord.orderId || ord.id)"
+                    @click.stop="retryOrderPayment(ord)"
+                  >
+                    {{ repayingOrderId === (ord.orderId || ord.id) ? '前往付款中...' : '立即付款' }}
+                  </button>
+
+                  <button
                     v-if="['待出貨', '處理中', '已付款'].includes(ord.status)"
                     type="button"
                     class="btn btn-outline-danger btn-sm rounded-pill px-3 py-1 font-monospace fw-semibold"
@@ -154,7 +172,7 @@
                   </span>
 
                   <button
-                    v-if="ord.status === '配送中' || ord.status === '待出貨'"
+                    v-if="['配送中', '待出貨', '已送達', '已取貨'].includes(ord.status)"
                     type="button"
                     class="btn btn-dark btn-sm rounded-pill px-3 py-1 font-monospace fw-bold"
                     style="font-size: 11.5px;"
@@ -164,7 +182,7 @@
                   </button>
 
                   <button
-                    v-if="ord.status === '已完成' && !ord.returnRequest && isWithinReturnPeriod(ord)"
+                    v-if="['已送達', '已取貨'].includes(ord.status) && !ord.returnRequest && isWithinReturnPeriod(ord)"
                     type="button"
                     class="btn btn-outline-secondary btn-sm rounded-pill px-3 py-1 font-monospace"
                     style="font-size: 11.5px;"
@@ -215,6 +233,12 @@
                 <span v-else-if="ord.rewardsSettled" class="text-success fw-semibold">
                   ✓ 已計入累積消費 NT$ {{ getOrderPaidAmount(ord).toLocaleString() }}
                   <template v-if="ord.earnedPoints"> (+{{ ord.earnedPoints }} 點紅利)</template>
+                </span>
+                <span v-else-if="['已送達', '已取貨'].includes(ord.status)" class="text-primary fw-semibold">
+                  📦 7 天鑑賞期中（至 {{ getOrderReturnDeadline(ord) }}，期滿自動完成並入帳點數）
+                </span>
+                <span v-else-if="ord.status === '待付款'" class="text-warning-emphasis fw-semibold">
+                  💳 此筆訂單尚未完成付款，請點擊下方按鈕前往 LINE Pay 完成付款
                 </span>
                 <span v-else class="text-muted">
                   點擊下方「完成訂單」後即計入累積消費與紅利點數
@@ -331,10 +355,10 @@
                 >
                   <div class="calc-label">
                     <span class="calc-step-tag">折抵 (-)</span>
-                    <span>🪙 紅利點數折抵（使用 {{ Number(ord.pointsUsed || 0).toLocaleString() }} 點，1 點折 $1）</span>
+                    <span>🪙 紅利點數折抵（使用 {{ Number(ord.pointsUsed || 0).toLocaleString() }} 點，100 點折 $10）</span>
                   </div>
                   <span class="calc-val">
-                    - NT$ {{ Number(ord.pointsUsed || 0).toLocaleString() }}
+                    - NT$ {{ Math.floor(Number(ord.pointsUsed || 0) / 10).toLocaleString() }}
                   </span>
                 </div>
 
@@ -356,7 +380,7 @@
                       - 優惠券 ${{ Number(ord.couponDiscount).toLocaleString() }}
                     </template>
                     <template v-if="Number(ord.pointsUsed) > 0">
-                      - 紅利 ${{ Number(ord.pointsUsed).toLocaleString() }}
+                      - 紅利 ${{ Math.floor(Number(ord.pointsUsed || 0) / 10).toLocaleString() }}
                     </template>
                     + 運費 ${{ getOrderShippingFee(ord).toLocaleString() }}
                     = <strong class="text-dark">實付 NT$ {{ getOrderPaidAmount(ord).toLocaleString() }}</strong>
@@ -371,7 +395,7 @@
                       class="badge bg-success-subtle text-success border border-success-subtle"
                       style="font-size: 11px; padding: 4px 10px;"
                     >
-                      本單共省下 NT$ {{ (Number(ord.couponDiscount || 0) + Number(ord.pointsUsed || 0)).toLocaleString() }}
+                      本單共省下 NT$ {{ (Number(ord.couponDiscount || 0) + Math.floor(Number(ord.pointsUsed || 0) / 10)).toLocaleString() }}
                     </span>
                   </div>
                   <span class="fw-bold text-primary" style="font-size: 19px;">
@@ -395,6 +419,17 @@
 
               <div class="order-foot-actions">
                 <button
+                  v-if="ord.status === '待付款'"
+                  type="button"
+                  class="btn btn-dark btn-sm rounded-pill px-4 py-2 font-monospace fw-bold flex-grow-1 flex-sm-grow-0"
+                  style="font-size: 12px;"
+                  :disabled="repayingOrderId === (ord.orderId || ord.id)"
+                  @click="retryOrderPayment(ord)"
+                >
+                  {{ repayingOrderId === (ord.orderId || ord.id) ? '正在開啟 LINE Pay...' : '前往 LINE Pay 完成付款' }}
+                </button>
+
+                <button
                   v-if="['待出貨', '處理中', '已付款'].includes(ord.status)"
                   type="button"
                   class="btn btn-outline-danger btn-sm rounded-pill px-4 py-2 font-monospace fw-semibold flex-grow-1 flex-sm-grow-0"
@@ -413,7 +448,7 @@
                 </span>
 
                 <button
-                  v-if="ord.status === '配送中' || ord.status === '待出貨'"
+                  v-if="['配送中', '待出貨', '已送達', '已取貨'].includes(ord.status)"
                   type="button"
                   class="btn btn-dark btn-sm rounded-pill px-4 py-2 font-monospace fw-bold flex-grow-1 flex-sm-grow-0"
                   style="font-size: 12px;"
@@ -423,7 +458,7 @@
                 </button>
 
                 <button
-                  v-if="ord.status === '已完成' && !ord.returnRequest && isWithinReturnPeriod(ord)"
+                  v-if="['已送達', '已取貨'].includes(ord.status) && !ord.returnRequest && isWithinReturnPeriod(ord)"
                   type="button"
                   class="btn btn-outline-secondary btn-sm rounded-pill px-4 py-2 font-monospace flex-grow-1 flex-sm-grow-0"
                   style="font-size: 11.5px;"
@@ -433,11 +468,19 @@
                 </button>
 
                 <span
+                  v-else-if="['已送達', '已取貨'].includes(ord.status) && !ord.returnRequest"
+                  class="badge bg-light text-muted border rounded-pill px-3.5 py-2 font-monospace"
+                  style="font-size: 11px;"
+                >
+                  已超過 7 天鑑賞期（系統即將自動完成）
+                </span>
+
+                <span
                   v-else-if="ord.status === '已完成' && !ord.returnRequest"
                   class="badge bg-light text-muted border rounded-pill px-3.5 py-2 font-monospace"
                   style="font-size: 11px;"
                 >
-                  已超過 7 天鑑賞期（截止日：{{ getOrderReturnDeadline(ord) }}）
+                  ✓ 訂單已完成（已結束鑑賞期，無法申請退貨）
                 </span>
 
                 <span
@@ -584,15 +627,18 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
-import { Layers, Package, Truck, CheckCircle2, RotateCcw, ChevronDown } from 'lucide-vue-next'
+import { useRoute } from 'vue-router'
+import { Layers, CreditCard, Package, Truck, PackageCheck, CheckCircle2, RotateCcw, ChevronDown } from 'lucide-vue-next'
 import ReviewModal from '../ReviewModal.vue'
 import ReturnModal from './ReturnModal.vue'
 import { useAuthStore } from '../../stores/authStore'
 import { useAdminStore } from '../../stores/adminStore'
 import { useProductStore } from '../../stores/productStore'
+import { getAuthToken } from '../../services/apiClient'
 import { showToast } from '../../composables/useToast'
 import { showConfirm } from '../../composables/useConfirm'
 
+const route = useRoute()
 const authStore = useAuthStore()
 const adminStore = useAdminStore()
 const productStore = useProductStore()
@@ -632,7 +678,8 @@ const userOrders = computed(() => {
     if (!o.status) {
       if (o.shippingStatus === 'PENDING') o.status = '待出貨'
       else if (o.shippingStatus === 'SHIPPED') o.status = '配送中'
-      else if (o.shippingStatus === 'DELIVERED') o.status = '已完成'
+      else if (o.shippingStatus === 'DELIVERED') o.status = '已送達'
+      else if (o.shippingStatus === 'PICKED_UP') o.status = '已取貨'
       else if (o.shippingStatus === 'CANCELLED') o.status = '已取消'
       else o.status = '待出貨'
     }
@@ -676,7 +723,7 @@ const getOrderShippingFee = (ord) => {
 
 const getOrderPaidAmount = (ord) => {
   const sub = getOrderItemsSubtotal(ord)
-  const disc = Number(ord.couponDiscount || 0) + Number(ord.pointsUsed || 0)
+  const disc = Number(ord.couponDiscount || 0) + Math.floor(Number(ord.pointsUsed || 0) / 10)
   const ship = getOrderShippingFee(ord)
   if (sub > 0) {
     return Math.max(0, sub - disc) + ship
@@ -768,17 +815,21 @@ const isWithinReturnPeriod = (ord) => {
 
 const orderFlowNodes = [
   { key: 'ALL', label: '全部訂單', sublabel: '所有交易紀錄', icon: Layers },
+  { key: 'UNPAID', label: '待付款', sublabel: '尚未完成付款', icon: CreditCard },
   { key: 'PACKING', label: '待出貨', sublabel: '未出貨可取消', icon: Package },
   { key: 'SHIPPING', label: '配送中', sublabel: '宅配/超商轉運', icon: Truck },
-  { key: 'COMPLETED', label: '已完成', sublabel: '計入消費與評價', icon: CheckCircle2 },
+  { key: 'DELIVERED', label: '已送達/已取貨', sublabel: '7天鑑賞期可退貨', icon: PackageCheck },
+  { key: 'COMPLETED', label: '已完成', sublabel: '已結算與評價', icon: CheckCircle2 },
   { key: 'RETURN', label: '取消/退貨', sublabel: '取消與售後紀錄', icon: RotateCcw }
 ]
 
 const matchOrderNode = (ord, nodeKey) => {
   if (nodeKey === 'ALL') return true
   const st = ord.status || ''
+  if (nodeKey === 'UNPAID') return st === '待付款'
   if (nodeKey === 'PACKING') return ['待出貨', '處理中', '已付款'].includes(st)
   if (nodeKey === 'SHIPPING') return st === '配送中'
+  if (nodeKey === 'DELIVERED') return ['已送達', '已取貨'].includes(st)
   if (nodeKey === 'COMPLETED') return st === '已完成'
   if (nodeKey === 'RETURN') return ['申請取消中', '已取消', '退貨審核中', '退貨待收貨', '已退貨'].includes(st)
   return false
@@ -798,8 +849,10 @@ const currentFilterNodeLabel = computed(() => {
 })
 
 const getCleanStatusClass = (status) => {
+  if (status === '待付款') return 'pill-cancel-req'
   if (['待出貨', '處理中'].includes(status)) return 'pill-pending'
   if (status === '配送中') return 'pill-shipping'
+  if (['已送達', '已取貨'].includes(status)) return 'pill-delivered'
   if (status === '已完成') return 'pill-completed'
   if (status === '申請取消中') return 'pill-cancel-req'
   return 'pill-return'
@@ -818,6 +871,39 @@ const cancelModalState = reactive({
   reason: '',
   isSubmitting: false
 })
+
+const repayingOrderId = ref(null)
+
+const retryOrderPayment = async (ord) => {
+  const orderId = ord?.orderId || ord?.id
+  if (!orderId || repayingOrderId.value) return
+  repayingOrderId.value = orderId
+  try {
+    const token = getAuthToken()
+    const res = await fetch('/api/linepay-request', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify({
+        retryOrderId: orderId,
+        returnTo: 'profile',
+        originUrl: window.location.origin
+      })
+    })
+    const data = await res.json()
+    if (data.success && data.paymentUrl) {
+      window.location.href = data.paymentUrl
+    } else {
+      showToast(data.message || '無法發起付款，請稍後再試', 'error', '重新付款失敗')
+    }
+  } catch (err) {
+    showToast('連線至付款服務失敗：' + err.message, 'error', '連線異常')
+  } finally {
+    repayingOrderId.value = null
+  }
+}
 
 const handleCancelOrderRequest = (ord) => {
   cancelModalState.order = ord
@@ -875,7 +961,8 @@ const confirmOrderCompleted = async (ord) => {
   const orderId = ord.orderId || ord.id
   const paidAmt = getOrderPaidAmount(ord)
   const confirmed = await showConfirm(
-    `確認已收到訂單 #${orderId} 的商品並完成訂單嗎？\n\n確認後系統將：\n1. 計入折抵後實際支付金額 NT$ ${paidAmt.toLocaleString()} 至累積消費\n2. 依您的 VIP 等級派發紅利點數\n3. 立即開放本筆訂單商品填寫評價`,
+    `確認已收到訂單 #${orderId} 的商品並完成訂單嗎？\n\n確認後系統將：\n1. 計入折抵後實際支付金額 NT$ ${paidAmt.toLocaleString()} 至累積消費\n2. 依您的 VIP 等級派發紅利點數\n3. 立即開放本筆訂單商品填寫評價
+4. 訂單完成後即結束鑑賞期，無法再申請退貨`,
     {
       title: '確認收貨並完成訂單',
       confirmText: '確認完成',
@@ -1466,6 +1553,15 @@ const onReviewSubmitted = () => {
 }
 .pill-shipping .status-dot {
   background-color: #d48806;
+}
+
+.pill-delivered {
+  background-color: #e6f4ff;
+  color: #0958d9;
+  border: 1px solid #91caff;
+}
+.pill-delivered .status-dot {
+  background-color: #0958d9;
 }
 
 .pill-completed {

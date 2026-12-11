@@ -7,26 +7,36 @@
       <!-- 1. 圖片容器 (1:1 比例壓縮高度，細邊框，角標與愛心內縮 14px) -->
       <div
         class="img-box position-relative overflow-hidden"
-        @mouseenter="isHovered = true"
+        @mouseenter="onCardMouseEnter"
         @mouseleave="isHovered = false"
       >
+        <!-- 圖片載入前輕量骨架 -->
+        <div v-if="!mainImgLoaded" class="img-skeleton" aria-hidden="true"></div>
+
         <!-- 主圖 -->
         <img
           :src="product.image"
           :alt="product.name"
-          class="main-img w-100 h-100 object-fit-cover transition"
-          :class="{ 'opacity-0': isHovered && hasSecondImage }"
+          width="400"
+          height="400"
+          decoding="async"
           loading="lazy"
+          class="main-img w-100 h-100 object-fit-cover transition"
+          :class="{ 'opacity-0': isHovered && hasSecondImage, 'is-loaded': mainImgLoaded }"
+          @load="mainImgLoaded = true"
+          @error="mainImgLoaded = true"
         />
 
-        <!-- 次圖 (Hover 平滑切換) -->
+        <!-- 次圖：僅於首次 Hover 時才掛載載入，減少首屏 50% 圖片頻寬 -->
         <img
-          v-if="hasSecondImage"
+          v-if="hasSecondImage && hasHoveredOnce"
           :src="secondImage"
           :alt="product.name"
+          width="400"
+          height="400"
+          decoding="async"
           class="sub-img position-absolute top-0 start-0 w-100 h-100 object-fit-cover transition"
           :class="{ 'opacity-100': isHovered, 'opacity-0': !isHovered }"
-          loading="lazy"
         />
 
         <!-- 商品角標 (內縮 14px，不貼齊邊框) -->
@@ -109,6 +119,13 @@ const router = useRouter()
 const authStore = useAuthStore()
 
 const isHovered = ref(false)
+const hasHoveredOnce = ref(false)
+const mainImgLoaded = ref(false)
+
+const onCardMouseEnter = () => {
+  hasHoveredOnce.value = true
+  isHovered.value = true
+}
 
 const hasSecondImage = computed(() => {
   return props.product.images && props.product.images.length > 1
@@ -162,6 +179,8 @@ const handleWishlistToggle = () => {
 <style scoped>
 .product-item-wrap {
   width: 100%;
+  content-visibility: auto;
+  contain-intrinsic-size: 260px 360px;
 }
 
 .product-item {
@@ -188,7 +207,33 @@ const handleWishlistToggle = () => {
   border-bottom: 1px solid var(--md-border-light, #f3efe9);
 }
 
-.main-img,
+.img-skeleton {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #f3efe9 25%, #faf8f5 50%, #f3efe9 75%);
+  background-size: 200% 100%;
+  animation: cardShimmer 1.3s ease-in-out infinite;
+  z-index: 1;
+}
+
+@keyframes cardShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.main-img {
+  opacity: 0;
+  transition: transform 0.5s cubic-bezier(0.2, 0, 0, 1), opacity 0.28s ease;
+}
+
+.main-img.is-loaded {
+  opacity: 1;
+}
+
+.main-img.is-loaded.opacity-0 {
+  opacity: 0;
+}
+
 .sub-img {
   transition: transform 0.5s cubic-bezier(0.2, 0, 0, 1), opacity 0.35s ease;
 }

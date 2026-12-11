@@ -25,6 +25,23 @@ const API_ROUTES = {
   '/api/product-html': productHtmlHandler
 }
 
+const EDGE_CACHEABLE_GET_ROUTES = new Set(['/api/products', '/api/marketing-cms'])
+
+const CACHE_PURGE_MAP = {
+  '/api/products': ['/api/products'],
+  '/api/marketing-cms': ['/api/marketing-cms'],
+  '/api/orders': ['/api/products'],
+  '/api/linepay-confirm': ['/api/products']
+}
+
+async function purgeEdgeCache(origin, paths) {
+  if (typeof caches === 'undefined' || !caches.default || !Array.isArray(paths)) return
+  const cache = caches.default
+  await Promise.allSettled(
+    paths.map((p) => cache.delete(new Request(`${origin}${p}`, { method: 'GET' })))
+  )
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
@@ -58,7 +75,39 @@ export default {
           }
         )
       }
-      return await dispatchNodeHandler(handler, context)
+
+      const isCacheableGet =
+        request.method === 'GET' &&
+        EDGE_CACHEABLE_GET_ROUTES.has(normalized) &&
+        !url.search &&
+        typeof caches !== 'undefined' &&
+        Boolean(caches.default)
+
+      if (isCacheableGet) {
+        const cacheKey = new Request(`${url.origin}${normalized}`, { method: 'GET' })
+        const cached = await caches.default.match(cacheKey)
+        if (cached) {
+          return cached
+        }
+        const response = await dispatchNodeHandler(handler, context)
+        if (response.ok) {
+          ctx.waitUntil(caches.default.put(cacheKey, response.clone()))
+        }
+        return response
+      }
+
+      const response = await dispatchNodeHandler(handler, context)
+
+      if (
+        request.method !== 'GET' &&
+        request.method !== 'HEAD' &&
+        response.ok &&
+        CACHE_PURGE_MAP[normalized]
+      ) {
+        ctx.waitUntil(purgeEdgeCache(url.origin, CACHE_PURGE_MAP[normalized]))
+      }
+
+      return response
     }
 
     return await env.ASSETS.fetch(request)

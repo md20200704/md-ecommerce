@@ -10,19 +10,19 @@
       <form @submit.prevent="saveUserProfile" class="row g-3" style="max-width: 680px;">
         <div class="col-12 col-sm-6">
           <label class="form-label text-secondary small mb-1">會員姓名 *</label>
-          <input v-model="profileForm.name" required type="text" class="form-control form-control-sm" />
+          <input v-model="profileForm.name" required type="text" class="form-control form-control-sm md-profile-input" />
         </div>
         <div class="col-12 col-sm-6">
           <label class="form-label text-secondary small mb-1">聯絡手機 *</label>
-          <input v-model="profileForm.phone" required type="tel" class="form-control form-control-sm font-monospace" />
+          <input v-model="profileForm.phone" required type="tel" class="form-control form-control-sm font-monospace md-profile-input" />
         </div>
         <div class="col-12 col-sm-6">
           <label class="form-label text-secondary small mb-1">電子信箱帳號</label>
-          <input v-model="profileForm.email" disabled type="email" class="form-control form-control-sm font-monospace bg-light" />
+          <input v-model="profileForm.email" disabled type="email" class="form-control form-control-sm font-monospace bg-light md-profile-input" />
         </div>
         <div class="col-12 col-sm-6">
-          <label class="form-label text-dark fw-bold small mb-1">🎂 會員生日日期 (YYYY-MM-DD)</label>
-          <input v-model="profileForm.birthday" type="date" class="form-control form-control-sm font-monospace" />
+          <label class="form-label text-dark fw-bold small mb-1">🎂 會員生日日期</label>
+          <BirthdayPicker v-model="profileForm.birthday" />
         </div>
         <div class="col-12 pt-2">
           <button type="submit" class="btn btn-dark btn-sm rounded-pill px-4 py-2.5 fw-bold w-100 w-sm-auto">
@@ -46,7 +46,7 @@
             v-model="passwordForm.email"
             required
             type="email"
-            class="form-control form-control-sm font-monospace"
+            class="form-control form-control-sm font-monospace md-profile-input"
             placeholder="請輸入本帳號信箱"
           />
         </div>
@@ -57,7 +57,7 @@
             v-model="passwordForm.phone"
             required
             type="tel"
-            class="form-control form-control-sm font-monospace"
+            class="form-control form-control-sm font-monospace md-profile-input"
             placeholder="請輸入與信箱相符的手機號碼"
           />
         </div>
@@ -69,7 +69,7 @@
             required
             type="password"
             minlength="6"
-            class="form-control form-control-sm font-monospace"
+            class="form-control form-control-sm font-monospace md-profile-input"
             placeholder="至少 6 位英數字"
           />
         </div>
@@ -81,7 +81,7 @@
             required
             type="password"
             minlength="6"
-            class="form-control form-control-sm font-monospace"
+            class="form-control form-control-sm font-monospace md-profile-input"
             placeholder="請再次輸入新密碼"
           />
         </div>
@@ -105,6 +105,7 @@ import { reactive, ref, computed } from 'vue'
 import { useAuthStore } from '../../stores/authStore'
 import { apiRequest } from '../../services/apiClient'
 import { showToast } from '../../composables/useToast'
+import BirthdayPicker from '../BirthdayPicker.vue'
 
 const authStore = useAuthStore()
 const currentUser = computed(() => authStore.user || {})
@@ -180,6 +181,11 @@ const saveUserProfile = () => {
   border-radius: 16px;
   padding: 18px 16px;
   box-shadow: 0 2px 10px rgba(45, 38, 33, 0.03);
+}
+
+.md-profile-input {
+  border-color: #dfd7cc;
+  border-radius: 12px;
 }
 
 @media (min-width: 768px) {

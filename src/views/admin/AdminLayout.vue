@@ -97,15 +97,27 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/authStore'
+import { useAdminStore } from '../../stores/adminStore'
 import { showConfirm } from '../../composables/useConfirm'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const adminStore = useAdminStore()
 const mobileMenuOpen = ref(false)
+
+onMounted(() => {
+  if (authStore.isAdmin) {
+    Promise.allSettled([
+      adminStore.fetchOrders(),
+      authStore.fetchMemberList(),
+      adminStore.fetchLogs()
+    ])
+  }
+})
 
 const navItems = [
   { path: '/admin', label: '📊 營運總覽與毛利分析' },

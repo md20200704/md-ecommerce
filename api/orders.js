@@ -142,6 +142,121 @@ function isOrderOwnedByUser(ord, authUser) {
   return false
 }
 
+async function settleOrderRewards(client, ord, fallbackUserId = null) {
+  let earnedPoints = Number(ord.earned_points || 0)
+  let upgradedTier = null
+  let updatedUserSummary = null
+
+  if (ord.rewards_settled) {
+    return { earnedPoints, upgradedTier, updatedUserSummary }
+  }
+
+  if (ord.user_id || ord.email || fallbackUserId) {
+    let userRes = ord.user_id
+      ? await client.query(`SELECT * FROM users WHERE id = $1 FOR UPDATE`, [ord.user_id])
+      : { rows: [] }
+    if (!userRes.rows[0] && ord.email) {
+      userRes = await client.query(`SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE`, [ord.email])
+    }
+    if (!userRes.rows[0] && fallbackUserId) {
+      userRes = await client.query(`SELECT * FROM users WHERE id = $1 FOR UPDATE`, [fallbackUserId])
+    }
+
+    const u = userRes.rows[0]
+    if (u) {
+      const tiersRes = await client.query(`SELECT * FROM vip_tiers ORDER BY min_spend ASC`)
+      const tiers = tiersRes.rows
+      const synced = resolveVipTierCycleState(u, tiers)
+
+      const currentTier = tiers.find(t => t.id === synced.vipTierId) || tiers[0]
+      earnedPoints = Math.max(1, Math.floor((Number(ord.total_amount) * Number(currentTier?.points_earn_rate ?? 100)) / 100))
+      const newTotalSpent = Number(u.total_spent || 0) + Number(ord.total_amount)
+      const newCycleSpent = Number(synced.cycleSpent || 0) + Number(ord.total_amount)
+
+      let qualifiedTier = tiers[0]
+      for (const t of tiers) {
+        if (newCycleSpent >= Number(t.min_spend)) qualifiedTier = t
+      }
+
+      const oldIdx = tiers.findIndex(t => t.id === synced.vipTierId)
+      const newIdx = tiers.findIndex(t => t.id === qualifiedTier.id)
+      const upgraded = newIdx > oldIdx
+      const nextTierId = upgraded ? qualifiedTier.id : synced.vipTierId
+      if (upgraded) upgradedTier = qualifiedTier
+      const nextStartedAt = upgraded ? new Date() : synced.vipTierStartedAt
+      const nextExpiresAt = upgraded
+        ? addMonthsToDate(nextStartedAt, Number(qualifiedTier?.validity_months || 12))
+        : synced.vipTierExpiresAt
+
+      await client.query(
+        `UPDATE users
+         SET total_spent = $2,
+             cycle_spent = $3,
+             points = points + $4,
+             order_count = order_count + 1,
+             vip_tier_id = $5,
+             vip_tier_started_at = $6,
+             vip_tier_expires_at = $7
+         WHERE id = $1`,
+        [u.id, newTotalSpent, newCycleSpent, earnedPoints, nextTierId, nextStartedAt, nextExpiresAt]
+      )
+      await grantUserPoints(client, { userId: u.id, orderId: ord.order_id, points: earnedPoints })
+      updatedUserSummary = {
+        id: u.id,
+        totalSpent: newTotalSpent,
+        cycleSpent: newCycleSpent,
+        points: Number(u.points || 0) + earnedPoints,
+        vipTierId: nextTierId,
+        vipTierExpiresAt: nextExpiresAt ? nextExpiresAt.toISOString().slice(0, 10) : ''
+      }
+    }
+  }
+
+  return { earnedPoints, upgradedTier, updatedUserSummary }
+}
+
+async function autoCompleteExpiredDeliveredOrders() {
+  const checkRes = await query(
+    `SELECT 1
+     FROM orders
+     WHERE status IN ('已送達', '已取貨')
+       AND ((COALESCE(logistics_updated_at, created_at) AT TIME ZONE 'Asia/Taipei')::date + INTERVAL '7 days') < (NOW() AT TIME ZONE 'Asia/Taipei')::date
+     LIMIT 1`
+  )
+  if (checkRes.rows.length === 0) return
+
+  await ensureVipTierColumns()
+  await ensurePointTransactionsTable()
+
+  await withTransaction(async (client) => {
+    const expiredRes = await client.query(
+      `SELECT *
+       FROM orders
+       WHERE status IN ('已送達', '已取貨')
+         AND ((COALESCE(logistics_updated_at, created_at) AT TIME ZONE 'Asia/Taipei')::date + INTERVAL '7 days') < (NOW() AT TIME ZONE 'Asia/Taipei')::date
+       FOR UPDATE SKIP LOCKED`
+    )
+
+    for (const ord of expiredRes.rows) {
+      const { earnedPoints } = await settleOrderRewards(client, ord)
+      await client.query(
+        `UPDATE orders
+         SET status = '已完成',
+             earned_points = $2,
+             rewards_settled = TRUE
+         WHERE order_id = $1`,
+        [ord.order_id, earnedPoints]
+      )
+      await writeAuditLog(client, {
+        operator: '系統自動排程',
+        ip: 'system',
+        action: '鑑賞期滿自動完成訂單',
+        detail: `訂單 #${ord.order_id} 已超過 7 天鑑賞期，狀態自動轉為「已完成」${earnedPoints > 0 ? `並入帳 ${earnedPoints} 點紅利` : ''}`
+      })
+    }
+  })
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
@@ -181,6 +296,8 @@ export default async function handler(req, res) {
           }))
         })
       }
+
+      await autoCompleteExpiredDeliveredOrders()
 
       const isAdmin = authUser.role === 'ADMIN'
       const orderRes = isAdmin
@@ -402,7 +519,7 @@ export default async function handler(req, res) {
       if (action === 'update-shipping-status') {
         if (authUser.role !== 'ADMIN') return res.status(403).json({ success: false, message: '無權限' })
         const { shippingStatus, trackingNumber } = req.body
-        const allowed = ['CREATED', 'SHIPPED', 'ARRIVED', 'PICKED_UP', 'RETURNED']
+        const allowed = ['CREATED', 'SHIPPED', 'ARRIVED', 'DELIVERED', 'PICKED_UP', 'RETURNED']
         if (!allowed.includes(shippingStatus)) {
           return res.status(400).json({ success: false, message: '不支援的物流狀態' })
         }
@@ -411,7 +528,8 @@ export default async function handler(req, res) {
           CREATED: '已建立寄件單',
           SHIPPED: '已寄出（配送中）',
           ARRIVED: '已到店（待取件）',
-          PICKED_UP: '已取件（已完成）',
+          DELIVERED: '已送達（進入 7 天鑑賞期）',
+          PICKED_UP: '已取貨（進入 7 天鑑賞期）',
           RETURNED: '已退回（逾期未取）'
         }
 
@@ -423,7 +541,8 @@ export default async function handler(req, res) {
           const finalTracking = trackingNumber ? String(trackingNumber).trim() : (ord.tracking_number || '')
           let nextOrderStatus = ord.status
           if (shippingStatus === 'SHIPPED' || shippingStatus === 'ARRIVED') nextOrderStatus = '配送中'
-          if (shippingStatus === 'PICKED_UP') nextOrderStatus = '已完成'
+          if (shippingStatus === 'DELIVERED') nextOrderStatus = '已送達'
+          if (shippingStatus === 'PICKED_UP') nextOrderStatus = '已取貨'
           if (shippingStatus === 'RETURNED') nextOrderStatus = '已退回'
 
           await client.query(
@@ -435,55 +554,6 @@ export default async function handler(req, res) {
              WHERE order_id = $1`,
             [orderId, shippingStatus, nextOrderStatus, finalTracking]
           )
-
-          let earnedPoints = Number(ord.earned_points || 0)
-
-          if (shippingStatus === 'PICKED_UP' && !ord.rewards_settled && (ord.user_id || ord.email)) {
-            const userRes = ord.user_id
-              ? await client.query(`SELECT * FROM users WHERE id = $1 FOR UPDATE`, [ord.user_id])
-              : await client.query(`SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE`, [ord.email])
-            const u = userRes.rows[0]
-            if (u) {
-              const tiersRes = await client.query(`SELECT * FROM vip_tiers ORDER BY min_spend ASC`)
-              const tiers = tiersRes.rows
-              const synced = resolveVipTierCycleState(u, tiers)
-              const currentTier = tiers.find(t => t.id === synced.vipTierId) || tiers[0]
-              earnedPoints = Math.max(1, Math.floor((Number(ord.total_amount) * Number(currentTier?.points_earn_rate ?? 100)) / 100))
-              const newTotalSpent = Number(u.total_spent || 0) + Number(ord.total_amount)
-              const newCycleSpent = Number(synced.cycleSpent || 0) + Number(ord.total_amount)
-
-              let qualifiedTier = tiers[0]
-              for (const t of tiers) {
-                if (newCycleSpent >= Number(t.min_spend)) qualifiedTier = t
-              }
-              const oldIdx = tiers.findIndex(t => t.id === synced.vipTierId)
-              const newIdx = tiers.findIndex(t => t.id === qualifiedTier?.id)
-              const upgraded = newIdx > oldIdx
-              const nextTierId = upgraded ? qualifiedTier.id : synced.vipTierId
-              const nextStartedAt = upgraded ? new Date() : synced.vipTierStartedAt
-              const nextExpiresAt = upgraded
-                ? addMonthsToDate(nextStartedAt, Number(qualifiedTier?.validity_months || 12))
-                : synced.vipTierExpiresAt
-
-              await client.query(
-                `UPDATE users
-                 SET total_spent = $2,
-                     cycle_spent = $3,
-                     points = points + $4,
-                     order_count = order_count + 1,
-                     vip_tier_id = $5,
-                     vip_tier_started_at = $6,
-                     vip_tier_expires_at = $7
-                 WHERE id = $1`,
-                [u.id, newTotalSpent, newCycleSpent, earnedPoints, nextTierId, nextStartedAt, nextExpiresAt]
-              )
-              await grantUserPoints(client, { userId: u.id, orderId, points: earnedPoints })
-              await client.query(
-                `UPDATE orders SET earned_points = $2, rewards_settled = TRUE WHERE order_id = $1`,
-                [orderId, earnedPoints]
-              )
-            }
-          }
 
           if (shippingStatus === 'RETURNED' && ord.user_id) {
             await client.query(
@@ -505,11 +575,12 @@ export default async function handler(req, res) {
             detail: `訂單 #${orderId}${finalTracking ? `（寄件編號：${finalTracking}）` : ''} 狀態更新為「${statusLabels[shippingStatus]}」`
           })
 
-          return { label: statusLabels[shippingStatus], earnedPoints }
+          return { label: statusLabels[shippingStatus], nextOrderStatus }
         })
 
         return res.status(200).json({
           success: true,
+          status: outcome.nextOrderStatus,
           message: `訂單 #${orderId} 已更新為「${outcome.label}」`
         })
       }
@@ -523,74 +594,13 @@ export default async function handler(req, res) {
           if (!ord) throw new Error('找不到該筆訂單')
           if (!isOrderOwnedByUser(ord, authUser)) throw new Error('無權操作此訂單')
 
-          let earnedPoints = Number(ord.earned_points || 0)
-          let upgradedTier = null
-
-          let updatedUserSummary = null
-          if (!ord.rewards_settled && (ord.user_id || ord.email || authUser?.id)) {
-            let userRes = ord.user_id
-              ? await client.query(`SELECT * FROM users WHERE id = $1 FOR UPDATE`, [ord.user_id])
-              : { rows: [] }
-            if (!userRes.rows[0] && ord.email) {
-              userRes = await client.query(`SELECT * FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1 FOR UPDATE`, [ord.email])
-            }
-            if (!userRes.rows[0] && authUser?.id && authUser.role !== 'ADMIN') {
-              userRes = await client.query(`SELECT * FROM users WHERE id = $1 FOR UPDATE`, [authUser.id])
-            }
-            const u = userRes.rows[0]
-            if (u) {
-              const tiersRes = await client.query(`SELECT * FROM vip_tiers ORDER BY min_spend ASC`)
-              const tiers = tiersRes.rows
-              const synced = resolveVipTierCycleState(u, tiers)
-
-              const currentTier = tiers.find(t => t.id === synced.vipTierId) || tiers[0]
-              earnedPoints = Math.max(1, Math.floor((Number(ord.total_amount) * Number(currentTier?.points_earn_rate ?? 100)) / 100))
-              const newTotalSpent = Number(u.total_spent || 0) + Number(ord.total_amount)
-              const newCycleSpent = Number(synced.cycleSpent || 0) + Number(ord.total_amount)
-
-              let qualifiedTier = tiers[0]
-              for (const t of tiers) {
-                if (newCycleSpent >= Number(t.min_spend)) qualifiedTier = t
-              }
-
-              const oldIdx = tiers.findIndex(t => t.id === synced.vipTierId)
-              const newIdx = tiers.findIndex(t => t.id === qualifiedTier.id)
-              const upgraded = newIdx > oldIdx
-              const nextTierId = upgraded ? qualifiedTier.id : synced.vipTierId
-              if (upgraded) upgradedTier = qualifiedTier
-              const nextStartedAt = upgraded ? new Date() : synced.vipTierStartedAt
-              const nextExpiresAt = upgraded
-                ? addMonthsToDate(nextStartedAt, Number(qualifiedTier?.validity_months || 12))
-                : synced.vipTierExpiresAt
-
-              await client.query(
-                `UPDATE users
-                 SET total_spent = $2,
-                     cycle_spent = $3,
-                     points = points + $4,
-                     order_count = order_count + 1,
-                     vip_tier_id = $5,
-                     vip_tier_started_at = $6,
-                     vip_tier_expires_at = $7
-                 WHERE id = $1`,
-                [u.id, newTotalSpent, newCycleSpent, earnedPoints, nextTierId, nextStartedAt, nextExpiresAt]
-              )
-              await grantUserPoints(client, { userId: u.id, orderId, points: earnedPoints })
-              updatedUserSummary = {
-                id: u.id,
-                totalSpent: newTotalSpent,
-                cycleSpent: newCycleSpent,
-                points: Number(u.points || 0) + earnedPoints,
-                vipTierId: nextTierId,
-                vipTierExpiresAt: nextExpiresAt ? nextExpiresAt.toISOString().slice(0, 10) : ''
-              }
-            }
-          }
+          const fallbackUserId = authUser?.id && authUser.role !== 'ADMIN' ? authUser.id : null
+          const { earnedPoints, upgradedTier, updatedUserSummary } = await settleOrderRewards(client, ord, fallbackUserId)
 
           await client.query(
             `UPDATE orders
              SET status = '已完成',
-                 shipping_status = CASE WHEN shipping_method = 'CVS' THEN 'PICKED_UP' ELSE shipping_status END,
+                 shipping_status = CASE WHEN shipping_method = 'CVS' THEN 'PICKED_UP' ELSE 'DELIVERED' END,
                  logistics_updated_at = COALESCE(logistics_updated_at, NOW()),
                  earned_points = $2,
                  rewards_settled = TRUE
@@ -618,9 +628,10 @@ export default async function handler(req, res) {
           const ord = ordRes.rows[0]
           if (!ord) throw new Error('找不到該筆訂單')
           if (!isOrderOwnedByUser(ord, authUser)) throw new Error('無權操作此訂單')
-          if (ord.status !== '已完成') throw new Error('僅已完成的訂單可申請退貨')
+          if (ord.status === '已完成') throw new Error('訂單已完成，無法申請退貨')
+          if (!['已送達', '已取貨'].includes(ord.status)) throw new Error('僅已送達或已取貨的訂單可申請退貨')
           if (!isWithinSevenDayReturnWindow(ord)) {
-            throw new Error(`已超過商品到貨次日起 7 天鑑賞期（申請截止日：${getReturnDeadlineYmd(ord)}），無法申請退貨`)
+            throw new Error(`已超過商品到貨/取貨次日起 7 天鑑賞期（申請截止日：${getReturnDeadlineYmd(ord)}），無法申請退貨`)
           }
           await client.query(`UPDATE orders SET status = '退貨審核中' WHERE order_id = $1`, [orderId])
           await client.query(
@@ -769,8 +780,28 @@ export default async function handler(req, res) {
 
       if (action === 'reject-return') {
         if (authUser.role !== 'ADMIN') return res.status(403).json({ success: false, message: '無權限' })
+        await ensureVipTierColumns()
+        await ensurePointTransactionsTable()
         await withTransaction(async (client) => {
-          await client.query(`UPDATE orders SET status = '已完成' WHERE order_id = $1`, [orderId])
+          const ordRes = await client.query(`SELECT * FROM orders WHERE order_id = $1 FOR UPDATE`, [orderId])
+          const ord = ordRes.rows[0]
+          if (!ord) throw new Error('找不到該筆訂單')
+
+          const stillInWindow = isWithinSevenDayReturnWindow(ord)
+          const restoredStatus = stillInWindow
+            ? (ord.shipping_method === 'CVS' ? '已取貨' : '已送達')
+            : '已完成'
+
+          if (restoredStatus === '已完成' && !ord.rewards_settled) {
+            const { earnedPoints } = await settleOrderRewards(client, ord)
+            await client.query(
+              `UPDATE orders SET status = '已完成', earned_points = $2, rewards_settled = TRUE WHERE order_id = $1`,
+              [orderId, earnedPoints]
+            )
+          } else {
+            await client.query(`UPDATE orders SET status = $2 WHERE order_id = $1`, [orderId, restoredStatus])
+          }
+
           await client.query(`UPDATE order_returns SET status = 'REJECTED' WHERE order_id = $1`, [orderId])
           await writeAuditLog(client, {
             actor: authUser.name,
@@ -778,7 +809,7 @@ export default async function handler(req, res) {
             ip: getClientIp(req),
             action: '後台駁回退貨申請',
             target: orderId,
-            details: `訂單 #${orderId} 退貨申請已駁回，恢復為已完成`
+            details: `訂單 #${orderId} 退貨申請已駁回，恢復為${restoredStatus}`
           })
         })
         return res.status(200).json({ success: true, message: `已駁回訂單 #${orderId} 的退貨申請` })

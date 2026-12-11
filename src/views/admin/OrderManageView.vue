@@ -461,6 +461,9 @@
                 <span v-else-if="ord.status === '退貨待收貨'" class="text-info-emphasis fw-semibold">
                   📬 已核准退貨，等待商家確認收到退貨包裹後進行退款
                 </span>
+                <span v-else-if="['已送達', '已取貨'].includes(ord.status)" class="text-primary fw-semibold">
+                  ⏳ 7 天鑑賞期中（至 {{ ord.returnDeadline || '-' }}，期滿自動轉為已完成）
+                </span>
                 <span v-else class="text-muted">
                   物流貨態：{{ getShippingStatusLabel(ord.shippingStatus) }}
                 </span>
@@ -549,10 +552,10 @@
                 >
                   <div class="calc-label">
                     <span class="calc-step-tag">折抵 (-)</span>
-                    <span>🪙 紅利點數折抵（使用 {{ Number(ord.pointsUsed || 0).toLocaleString() }} 點）</span>
+                    <span>🪙 紅利點數折抵（使用 {{ Number(ord.pointsUsed || 0).toLocaleString() }} 點，100 點折 $10）</span>
                   </div>
                   <span class="calc-val">
-                    - NT$ {{ Number(ord.pointsUsed || 0).toLocaleString() }}
+                    - NT$ {{ Math.floor(Number(ord.pointsUsed || 0) / 10).toLocaleString() }}
                   </span>
                 </div>
 
@@ -633,7 +636,7 @@
                     style="font-size: 11.5px;"
                     @click="handleUpdateShippingStatus(ord, 'PICKED_UP')"
                   >
-                    ✓ 標記已取件 (結算)
+                    ✓ 標記已取貨 (7天鑑賞期)
                   </button>
                   <button
                     type="button"
@@ -644,6 +647,16 @@
                     ↩ 標記已退回
                   </button>
                 </template>
+
+                <button
+                  v-if="(ord.shippingMethod || ord.shippingType) !== 'CVS' && ['配送中', '待出貨', '已付款'].includes(ord.status)"
+                  type="button"
+                  class="btn btn-outline-primary btn-sm rounded-pill px-3 py-2 font-monospace fw-bold"
+                  style="font-size: 11.5px;"
+                  @click="handleUpdateShippingStatus(ord, 'DELIVERED')"
+                >
+                  📬 標記已送達 (7天鑑賞期)
+                </button>
 
                 <template v-if="ord.status === '申請取消中'">
                   <button
@@ -695,13 +708,13 @@
                 </template>
 
                 <button
-                  v-if="ord.status === '配送中' && (ord.shippingMethod || ord.shippingType) !== 'CVS'"
+                  v-if="['已送達', '已取貨'].includes(ord.status) || (ord.status === '配送中' && (ord.shippingMethod || ord.shippingType) !== 'CVS')"
                   type="button"
                   class="btn btn-outline-dark btn-sm rounded-pill px-4 py-2 font-monospace"
                   style="font-size: 12px;"
                   @click="markAsCompleted(ord)"
                 >
-                  ✓ 手動標記為已完成
+                  ✓ 手動標記為已完成 (結算點數)
                 </button>
               </div>
             </div>
@@ -867,7 +880,7 @@
 
 <script setup>
 import { ref, reactive, computed } from 'vue'
-import { Layers, Package, Truck, CheckCircle2, RotateCcw, ChevronDown } from 'lucide-vue-next'
+import { Layers, Package, Truck, PackageCheck, CheckCircle2, RotateCcw, ChevronDown } from 'lucide-vue-next'
 import { useAdminStore } from '../../stores/adminStore'
 import { useProductStore } from '../../stores/productStore'
 import { showToast } from '../../composables/useToast'
@@ -944,7 +957,8 @@ const orderFlowNodes = [
   { key: 'ALL', label: '全部訂單', sublabel: '所有交易紀錄', icon: Layers },
   { key: 'PACKING', label: '待出貨', sublabel: '未出貨可處理', icon: Package },
   { key: 'SHIPPING', label: '配送中', sublabel: '轉運與已到店', icon: Truck },
-  { key: 'COMPLETED', label: '已完成', sublabel: '已取件結算', icon: CheckCircle2 },
+  { key: 'DELIVERED', label: '已送達/已取貨', sublabel: '7天鑑賞期內', icon: PackageCheck },
+  { key: 'COMPLETED', label: '已完成', sublabel: '結算不可退貨', icon: CheckCircle2 },
   { key: 'RETURN', label: '取消/退回', sublabel: '取消與未取退回', icon: RotateCcw }
 ]
 
@@ -953,6 +967,7 @@ const matchOrderNode = (ord, nodeKey) => {
   const st = ord.status || ''
   if (nodeKey === 'PACKING') return ['待出貨', '處理中', '已付款'].includes(st)
   if (nodeKey === 'SHIPPING') return st === '配送中'
+  if (nodeKey === 'DELIVERED') return ['已送達', '已取貨'].includes(st)
   if (nodeKey === 'COMPLETED') return st === '已完成'
   if (nodeKey === 'RETURN') return ['申請取消中', '已取消', '退貨審核中', '退貨待收貨', '已退貨', '已退回'].includes(st)
   return false
@@ -999,7 +1014,8 @@ const getShippingStatusLabel = (shipStatus) => {
     CREATED: '已建寄件單',
     SHIPPED: '已寄出配送中',
     ARRIVED: '已到店待取件',
-    PICKED_UP: '買家已取件',
+    DELIVERED: '買家已送達',
+    PICKED_UP: '買家已取貨',
     RETURNED: '逾期已退回'
   }
   return map[shipStatus] || '尚未建單'
@@ -1008,6 +1024,7 @@ const getShippingStatusLabel = (shipStatus) => {
 const getCleanStatusClass = (status) => {
   if (['待出貨', '處理中'].includes(status)) return 'pill-pending'
   if (status === '配送中') return 'pill-shipping'
+  if (['已送達', '已取貨'].includes(status)) return 'pill-delivered'
   if (status === '已完成') return 'pill-completed'
   if (status === '申請取消中') return 'pill-cancel-req'
   return 'pill-return'
@@ -1029,7 +1046,7 @@ const getOrderShippingFee = (ord) => {
 
 const getOrderPaidAmount = (ord) => {
   const sub = getOrderItemsSubtotal(ord)
-  const disc = Number(ord.couponDiscount || 0) + Number(ord.pointsUsed || 0)
+  const disc = Number(ord.couponDiscount || 0) + Math.floor(Number(ord.pointsUsed || 0) / 10)
   const ship = getOrderShippingFee(ord)
   if (sub > 0) {
     return Math.max(0, sub - disc) + ship
@@ -1549,6 +1566,15 @@ const markAsCompleted = async (ord) => {
 }
 .pill-shipping .status-dot {
   background-color: #d48806;
+}
+
+.pill-delivered {
+  background-color: #e6f4ff;
+  color: #0958d9;
+  border: 1px solid #91caff;
+}
+.pill-delivered .status-dot {
+  background-color: #0958d9;
 }
 
 .pill-completed {

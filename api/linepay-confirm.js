@@ -1,5 +1,5 @@
 import crypto from 'crypto'
-import { query, withTransaction, getClientIp, writeAuditLog, getCleanLinePaySite } from './_lib/db.js'
+import { query, withTransaction, getClientIp, writeAuditLog, getCleanLinePaySite, consumeUserPoints } from './_lib/db.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -142,6 +142,7 @@ export default async function handler(req, res) {
         }
 
         if (Number(ord.points_used) > 0 && ord.user_id) {
+          await consumeUserPoints(client, { userId: ord.user_id, points: Number(ord.points_used) })
           await client.query(
             `UPDATE users SET points = GREATEST(0, points - $2) WHERE id = $1`,
             [ord.user_id, Number(ord.points_used)]

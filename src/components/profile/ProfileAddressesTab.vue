@@ -26,23 +26,23 @@
         </div>
         <div class="col-12 col-sm-6 px-1 px-sm-2">
           <label class="form-label text-secondary mb-1.5" style="font-size: 11.5px;">收件人姓名 *</label>
-          <input v-model="newAddressForm.recipientName" required type="text" class="form-control form-control-sm py-2" placeholder="例如：陳哲偉" />
+          <input v-model="newAddressForm.recipientName" required type="text" class="form-control form-control-sm py-2" placeholder="請輸入收件人姓名" />
         </div>
         <div class="col-12 col-sm-6 px-1 px-sm-2">
           <label class="form-label text-secondary mb-1.5" style="font-size: 11.5px;">聯絡手機 *</label>
-          <input v-model="newAddressForm.phone" required type="tel" class="form-control form-control-sm font-monospace py-2" placeholder="例如：0912345678" />
+          <input v-model="newAddressForm.phone" required type="tel" class="form-control form-control-sm font-monospace py-2" placeholder="請輸入聯絡手機" />
         </div>
         <div class="col-6 col-sm-4 px-1 px-sm-2">
           <label class="form-label text-secondary mb-1.5" style="font-size: 11.5px;">縣市 *</label>
-          <input v-model="newAddressForm.city" required type="text" class="form-control form-control-sm py-2" placeholder="例如：台北市" />
+          <input v-model="newAddressForm.city" required type="text" class="form-control form-control-sm py-2" placeholder="請輸入縣市" />
         </div>
         <div class="col-6 col-sm-4 px-1 px-sm-2">
           <label class="form-label text-secondary mb-1.5" style="font-size: 11.5px;">行政區 *</label>
-          <input v-model="newAddressForm.district" required type="text" class="form-control form-control-sm py-2" placeholder="例如：中正區" />
+          <input v-model="newAddressForm.district" required type="text" class="form-control form-control-sm py-2" placeholder="請輸入行政區" />
         </div>
         <div class="col-12 col-sm-4 px-1 px-sm-2">
           <label class="form-label text-secondary mb-1.5" style="font-size: 11.5px;">詳細街道門牌 *</label>
-          <input v-model="newAddressForm.detail" required type="text" class="form-control form-control-sm py-2" placeholder="例如：忠孝西路一段 100 號" />
+          <input v-model="newAddressForm.detail" required type="text" class="form-control form-control-sm py-2" placeholder="請輸入詳細街道門牌" />
         </div>
         <div class="col-12 text-end pt-2 px-0">
           <button type="submit" class="btn btn-dark btn-sm rounded-pill px-4 py-2 font-monospace w-100 w-sm-auto fw-bold">
@@ -128,7 +128,7 @@ const showAddressForm = ref(false)
 const newAddressForm = reactive({
   recipientName: '',
   phone: '',
-  city: '台北市',
+  city: '',
   district: '',
   detail: ''
 })
@@ -154,6 +154,7 @@ const handleAddAddress = () => {
   }
   newAddressForm.recipientName = ''
   newAddressForm.phone = ''
+  newAddressForm.city = ''
   newAddressForm.district = ''
   newAddressForm.detail = ''
   showAddressForm.value = false

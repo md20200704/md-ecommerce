@@ -1,5 +1,36 @@
 import bcrypt from 'bcryptjs'
-import { pool, query, withTransaction, signToken, verifyAuth, getClientIp, writeAuditLog, syncAndGetUserPointsSummary, ensureVipTierColumns, syncUserVipTierCycle, resolveVipTierCycleState, addMonthsToDate } from './_lib/db.js'
+import {
+  pool,
+  query,
+  withTransaction,
+  signToken,
+  verifyAuth,
+  getClientIp,
+  writeAuditLog,
+  syncAndGetUserPointsSummary,
+  ensureVipTierColumns,
+  ensurePointTransactionsTable,
+  resolveVipTierCycleState,
+  addMonthsToDate
+} from './_lib/db.js'
+
+const globalForAuth = globalThis
+const PBKDF2_ITERATIONS = 100000
+const PBKDF2_PREFIX = 'pbkdf2_sha256'
+const MAX_PASSWORD_LENGTH = 128
+const VIP_TIERS_CACHE_TTL_MS = 5 * 60 * 1000
+
+const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000
+const RATE_LIMIT_MAX_ATTEMPTS = 8
+const authFailureStore = globalForAuth.__mdAuthFailureStore || (globalForAuth.__mdAuthFailureStore = new Map())
+
+const DUMMY_PBKDF2_HASH = 'pbkdf2_sha256$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+
+const USER_PROFILE_COLUMNS = `
+  id, name, email, phone, birthday, avatar, role, vip_tier_id,
+  total_spent, cycle_spent, vip_tier_started_at, vip_tier_expires_at,
+  points, order_count, abandon_count, risk_status, notes
+`
 
 function handleCors(req, res) {
   const origin = req.headers?.origin || '*'
@@ -38,65 +69,152 @@ function normalizePhone(val) {
   return String(val || '').replace(/\D+/g, '').trim()
 }
 
-async function loadFullUserProfile(userId) {
-  await ensureVipTierColumns()
-  const [userRes, tiersRes, relatedRes] = await Promise.all([
-    query(
-      `SELECT id, name, email, phone, birthday, avatar, role, vip_tier_id,
-              total_spent, cycle_spent, vip_tier_started_at, vip_tier_expires_at, points, order_count, abandon_count, risk_status, notes
-       FROM users WHERE id = $1 LIMIT 1`,
-      [userId]
-    ),
-    query(`SELECT * FROM vip_tiers ORDER BY min_spend ASC`),
-    query(
-      `SELECT
-         COALESCE((
-           SELECT json_agg(a ORDER BY a.is_default DESC, a.id ASC)
-           FROM user_addresses a WHERE a.user_id = $1
-         ), '[]'::json) AS addresses,
-         COALESCE((
-           SELECT json_agg(c ORDER BY c.claimed_at DESC)
-           FROM user_coupons c WHERE c.user_id = $1
-         ), '[]'::json) AS coupons,
-         COALESCE((
-           SELECT json_agg(w.product_id)
-           FROM user_wishlists w WHERE w.user_id = $1
-         ), '[]'::json) AS wishlist`,
-      [userId]
-    )
-  ])
-
-  const u = userRes.rows?.[0]
-  if (!u) return null
-
-  const vipResolved = resolveVipTierCycleState(u, tiersRes.rows)
-  const pointsPromise = syncAndGetUserPointsSummary(pool, u.id, u.points)
-  if (vipResolved.dirty) {
-    await Promise.all([
-      query(
-        `UPDATE users
-         SET vip_tier_id = $2,
-             cycle_spent = $3,
-             vip_tier_started_at = $4,
-             vip_tier_expires_at = $5
-         WHERE id = $1`,
-        [u.id, vipResolved.vipTierId, vipResolved.cycleSpent, vipResolved.vipTierStartedAt, vipResolved.vipTierExpiresAt]
-      ),
-      pointsPromise
-    ])
+function bytesToBase64(bytes) {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i])
   }
-  const pointsSummary = await pointsPromise
+  return btoa(binary)
+}
 
-  u.vip_tier_id = vipResolved.vipTierId
-  u.cycle_spent = vipResolved.cycleSpent
-  u.vip_tier_started_at = vipResolved.vipTierStartedAt
-  u.vip_tier_expires_at = vipResolved.vipTierExpiresAt
+function base64ToBytes(b64) {
+  const binary = atob(b64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return bytes
+}
 
-  const rel = relatedRes.rows?.[0] || { addresses: [], coupons: [], wishlist: [] }
-  const addresses = Array.isArray(rel.addresses) ? rel.addresses : []
-  const coupons = Array.isArray(rel.coupons) ? rel.coupons : []
-  const wishlist = Array.isArray(rel.wishlist) ? rel.wishlist : []
+function timingSafeEqualBytes(a, b) {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a[i] ^ b[i]
+  }
+  return diff === 0
+}
 
+async function derivePbkdf2Bits(password, saltBytes, iterations) {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) {
+    throw new Error('Web Crypto subtle API unavailable')
+  }
+  const enc = new TextEncoder()
+  const keyMaterial = await subtle.importKey(
+    'raw',
+    enc.encode(password),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  )
+  const bits = await subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes,
+      iterations,
+      hash: 'SHA-256'
+    },
+    keyMaterial,
+    256
+  )
+  return new Uint8Array(bits)
+}
+
+async function hashPassword(password) {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) {
+    return bcrypt.hash(String(password), 10)
+  }
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16))
+  const derived = await derivePbkdf2Bits(String(password), salt, PBKDF2_ITERATIONS)
+  return `${PBKDF2_PREFIX}$${PBKDF2_ITERATIONS}$${bytesToBase64(salt)}$${bytesToBase64(derived)}`
+}
+
+async function verifyPassword(password, storedHash) {
+  const rawHash = String(storedHash || '')
+  if (!rawHash) return { ok: false, needsUpgrade: false }
+
+  if (rawHash.startsWith(`${PBKDF2_PREFIX}$`)) {
+    const parts = rawHash.split('$')
+    if (parts.length !== 4) return { ok: false, needsUpgrade: false }
+    const iterations = Number(parts[1])
+    if (!Number.isFinite(iterations) || iterations < 10000) {
+      return { ok: false, needsUpgrade: false }
+    }
+    try {
+      const salt = base64ToBytes(parts[2])
+      const expected = base64ToBytes(parts[3])
+      const actual = await derivePbkdf2Bits(String(password), salt, iterations)
+      const ok = timingSafeEqualBytes(actual, expected)
+      return { ok, needsUpgrade: ok && iterations < PBKDF2_ITERATIONS }
+    } catch {
+      return { ok: false, needsUpgrade: false }
+    }
+  }
+
+  const ok = await bcrypt.compare(String(password), rawHash)
+  return { ok, needsUpgrade: ok }
+}
+
+function getRateLimitKey(ip, identifier) {
+  return `${ip || 'unknown'}:${String(identifier || '').trim().toLowerCase()}`
+}
+
+function checkAuthRateLimit(ip, identifier) {
+  const now = Date.now()
+  const key = getRateLimitKey(ip, identifier)
+  const entry = authFailureStore.get(key)
+  if (!entry) return { blocked: false, retryAfterSec: 0 }
+
+  const recent = entry.filter(ts => now - ts < RATE_LIMIT_WINDOW_MS)
+  if (recent.length === 0) {
+    authFailureStore.delete(key)
+    return { blocked: false, retryAfterSec: 0 }
+  }
+  if (recent.length !== entry.length) {
+    authFailureStore.set(key, recent)
+  }
+  if (recent.length >= RATE_LIMIT_MAX_ATTEMPTS) {
+    const oldest = recent[0]
+    const retryAfterSec = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000))
+    return { blocked: true, retryAfterSec }
+  }
+  return { blocked: false, retryAfterSec: 0 }
+}
+
+function recordAuthFailure(ip, identifier) {
+  const now = Date.now()
+  const key = getRateLimitKey(ip, identifier)
+  const entry = (authFailureStore.get(key) || []).filter(ts => now - ts < RATE_LIMIT_WINDOW_MS)
+  entry.push(now)
+  authFailureStore.set(key, entry)
+
+  if (authFailureStore.size > 2000) {
+    for (const [k, list] of authFailureStore.entries()) {
+      if (!list.length || now - list[list.length - 1] >= RATE_LIMIT_WINDOW_MS) {
+        authFailureStore.delete(k)
+      }
+    }
+  }
+  return entry.length
+}
+
+function clearAuthFailures(ip, identifier) {
+  authFailureStore.delete(getRateLimitKey(ip, identifier))
+}
+
+async function getCachedVipTiers() {
+  const cached = globalForAuth.__mdVipTiersCache
+  if (cached && Date.now() - cached.fetchedAt < VIP_TIERS_CACHE_TTL_MS && Array.isArray(cached.rows)) {
+    return cached.rows
+  }
+  const { rows } = await query(`SELECT * FROM vip_tiers ORDER BY min_spend ASC`)
+  globalForAuth.__mdVipTiersCache = { rows, fetchedAt: Date.now() }
+  return rows
+}
+
+function buildUserProfileResponse(u, addresses, coupons, wishlist, pointsSummary) {
   return {
     id: u.id,
     isLoggedIn: true,
@@ -119,8 +237,8 @@ async function loadFullUserProfile(userId) {
     abandonCount: Number(u.abandon_count || 0),
     riskStatus: u.risk_status,
     blockReason: u.notes || '',
-    wishlist: wishlist.map(id => Number(id)),
-    savedAddresses: addresses.map(a => ({
+    wishlist: (Array.isArray(wishlist) ? wishlist : []).map(id => Number(id)),
+    savedAddresses: (Array.isArray(addresses) ? addresses : []).map(a => ({
       id: Number(a.id),
       type: a.type,
       recipientName: a.recipient_name,
@@ -130,7 +248,7 @@ async function loadFullUserProfile(userId) {
       detail: a.detail,
       isDefault: Boolean(a.is_default)
     })),
-    myCoupons: coupons.map(c => ({
+    myCoupons: (Array.isArray(coupons) ? coupons : []).map(c => ({
       instanceId: c.instance_id,
       code: c.code,
       title: c.title,
@@ -140,9 +258,138 @@ async function loadFullUserProfile(userId) {
       minSpend: Number(c.min_spend || 0),
       expiryDate: formatDateOnly(c.expiry_date),
       isUsed: Boolean(c.is_used),
+      claimedAt: c.claimed_at || null,
+      usedAt: c.used_at || null,
       source: c.source
     }))
   }
+}
+
+async function fetchLoginBundle(isEmailLogin, cleanIdentifier) {
+  const whereClause = isEmailLogin
+    ? `LOWER(email) = $1`
+    : `phone = $1`
+
+  const buildSql = (where) => `
+    WITH target_user AS (
+      SELECT ${USER_PROFILE_COLUMNS}, password_hash
+      FROM users
+      WHERE ${where}
+      LIMIT 1
+    )
+    SELECT
+      row_to_json(u.*) AS user_row,
+      COALESCE((
+        SELECT json_agg(a ORDER BY a.is_default DESC, a.id ASC)
+        FROM user_addresses a WHERE a.user_id = u.id
+      ), '[]'::json) AS addresses,
+      COALESCE((
+        SELECT json_agg(c ORDER BY c.claimed_at DESC)
+        FROM user_coupons c WHERE c.user_id = u.id
+      ), '[]'::json) AS coupons,
+      COALESCE((
+        SELECT json_agg(w.product_id)
+        FROM user_wishlists w WHERE w.user_id = u.id
+      ), '[]'::json) AS wishlist,
+      COALESCE((
+        SELECT json_build_object(
+          'total_cnt', COUNT(*)::int,
+          'active_points', COALESCE(SUM(remaining_points) FILTER (WHERE remaining_points > 0 AND expires_at > NOW()), 0)::int,
+          'expiring_soon_points', COALESCE(SUM(remaining_points) FILTER (WHERE remaining_points > 0 AND expires_at > NOW() AND expires_at <= NOW() + INTERVAL '1 month'), 0)::int,
+          'nearest_expiry_at', MIN(expires_at) FILTER (WHERE remaining_points > 0 AND expires_at > NOW() AND expires_at <= NOW() + INTERVAL '1 month'),
+          'has_expired_unmarked', COALESCE(BOOL_OR(remaining_points > 0 AND expires_at <= NOW()), FALSE)
+        )
+        FROM point_transactions pt WHERE pt.user_id = u.id
+      ), '{}'::json) AS points_meta
+    FROM target_user u`
+
+  let res
+  try {
+    res = await query(buildSql(whereClause), [cleanIdentifier])
+  } catch (err) {
+    if (err?.code === '42P01' || err?.code === '42703') {
+      await Promise.all([ensureVipTierColumns(), ensurePointTransactionsTable()])
+      res = await query(buildSql(whereClause), [cleanIdentifier])
+    } else {
+      throw err
+    }
+  }
+
+  // 若手機登入以純數字精確比對查無結果，再補查含連字號的舊格式手機
+  if (!isEmailLogin && res.rows.length === 0) {
+    res = await query(
+      buildSql(`REGEXP_REPLACE(COALESCE(phone, ''), '\\D', '', 'g') = $1`),
+      [cleanIdentifier]
+    )
+  }
+
+  return res.rows?.[0] || null
+}
+
+async function loadFullUserProfile(userId, prefetchedUser = null) {
+  const hasVipCols = Boolean(
+    prefetchedUser && Object.prototype.hasOwnProperty.call(prefetchedUser, 'cycle_spent')
+  )
+  if (!hasVipCols) {
+    await ensureVipTierColumns()
+  }
+
+  const userPromise = prefetchedUser
+    ? Promise.resolve({ rows: [prefetchedUser] })
+    : query(`SELECT ${USER_PROFILE_COLUMNS} FROM users WHERE id = $1 LIMIT 1`, [userId])
+
+  const tiersPromise = getCachedVipTiers()
+  const relatedPromise = query(
+    `SELECT
+       COALESCE((
+         SELECT json_agg(a ORDER BY a.is_default DESC, a.id ASC)
+         FROM user_addresses a WHERE a.user_id = $1
+       ), '[]'::json) AS addresses,
+       COALESCE((
+         SELECT json_agg(c ORDER BY c.claimed_at DESC)
+         FROM user_coupons c WHERE c.user_id = $1
+       ), '[]'::json) AS coupons,
+       COALESCE((
+         SELECT json_agg(w.product_id)
+         FROM user_wishlists w WHERE w.user_id = $1
+       ), '[]'::json) AS wishlist`,
+    [userId]
+  )
+
+  const preloadedPointsPromise = prefetchedUser
+    ? syncAndGetUserPointsSummary(pool, prefetchedUser.id, prefetchedUser.points)
+    : null
+
+  const [userRes, tiersRows, relatedRes] = await Promise.all([userPromise, tiersPromise, relatedPromise])
+
+  const u = userRes.rows?.[0]
+  if (!u) return null
+
+  const vipResolved = resolveVipTierCycleState(u, tiersRows)
+  const pointsPromise = preloadedPointsPromise || syncAndGetUserPointsSummary(pool, u.id, u.points)
+  if (vipResolved.dirty) {
+    await Promise.all([
+      query(
+        `UPDATE users
+         SET vip_tier_id = $2,
+             cycle_spent = $3,
+             vip_tier_started_at = $4,
+             vip_tier_expires_at = $5
+         WHERE id = $1`,
+        [u.id, vipResolved.vipTierId, vipResolved.cycleSpent, vipResolved.vipTierStartedAt, vipResolved.vipTierExpiresAt]
+      ),
+      pointsPromise
+    ])
+  }
+  const pointsSummary = await pointsPromise
+
+  u.vip_tier_id = vipResolved.vipTierId
+  u.cycle_spent = vipResolved.cycleSpent
+  u.vip_tier_started_at = vipResolved.vipTierStartedAt
+  u.vip_tier_expires_at = vipResolved.vipTierExpiresAt
+
+  const rel = relatedRes.rows?.[0] || { addresses: [], coupons: [], wishlist: [] }
+  return buildUserProfileResponse(u, rel.addresses, rel.coupons, rel.wishlist, pointsSummary)
 }
 
 export default async function handler(req, res) {
@@ -201,46 +448,187 @@ export default async function handler(req, res) {
       if (action === 'login') {
         const { account, email, password } = body
         const identifier = String(email || account || '').trim()
-        if (!identifier || !password) {
+        const rawPassword = String(password || '')
+
+        if (!identifier || !rawPassword) {
           return res.status(400).json({ success: false, message: '請輸入帳號與密碼' })
         }
+        if (rawPassword.length > MAX_PASSWORD_LENGTH) {
+          return res.status(400).json({ success: false, message: '密碼格式不正確' })
+        }
 
-        const { rows } = await query(
-          `SELECT * FROM users WHERE LOWER(email) = LOWER($1) OR phone = $1 LIMIT 1`,
-          [identifier]
-        )
-        const userRow = rows?.[0]
+        const clientIp = getClientIp(req)
+        const rateStatus = checkAuthRateLimit(clientIp, identifier)
+        if (rateStatus.blocked) {
+          const mins = Math.max(1, Math.ceil(rateStatus.retryAfterSec / 60))
+          return res.status(429).json({
+            success: false,
+            message: `登入嘗試次數過多，請於 ${mins} 分鐘後再試`
+          })
+        }
+
+        const isEmailLogin = identifier.includes('@')
+        const cleanIdentifier = isEmailLogin ? identifier.toLowerCase() : normalizePhone(identifier)
+        if (!cleanIdentifier) {
+          return res.status(400).json({ success: false, message: '請輸入有效的電子信箱或手機號碼' })
+        }
+
+        // 單次 SQL 往返同步取回會員主檔、地址、優惠券、收藏與點數摘要，並並行讀取快取 VIP 階級
+        const [bundle, tiersRows] = await Promise.all([
+          fetchLoginBundle(isEmailLogin, cleanIdentifier),
+          getCachedVipTiers()
+        ])
+
+        const userRow = bundle?.user_row || null
         if (!userRow) {
+          await verifyPassword(rawPassword, DUMMY_PBKDF2_HASH)
+          const attempts = recordAuthFailure(clientIp, identifier)
+          if (attempts >= 5) {
+            writeAuditLog(pool, {
+              actor: identifier,
+              role: 'GUEST',
+              action: '登入失敗（帳號不存在）',
+              details: `連續失敗 ${attempts} 次`,
+              ip: clientIp
+            }).catch(() => {})
+          }
           return res.status(401).json({ success: false, message: '帳號或密碼錯誤' })
         }
+
+        const { ok: passwordOk, needsUpgrade } = await verifyPassword(rawPassword, userRow.password_hash)
+        if (!passwordOk) {
+          const attempts = recordAuthFailure(clientIp, identifier)
+          if (attempts >= 5) {
+            writeAuditLog(pool, {
+              actor: userRow.email,
+              role: userRow.role || 'MEMBER',
+              action: '登入密碼錯誤警告',
+              target: userRow.id,
+              details: `連續失敗 ${attempts} 次`,
+              ip: clientIp
+            }).catch(() => {})
+          }
+          return res.status(401).json({ success: false, message: '帳號或密碼錯誤' })
+        }
+
         if (userRow.risk_status === 'BANNED') {
           return res.status(403).json({ success: false, message: '此帳號已被系統封鎖，請聯繫客服' })
         }
 
-        const passwordOk = await bcrypt.compare(String(password), String(userRow.password_hash || ''))
-        if (!passwordOk) {
-          return res.status(401).json({ success: false, message: '帳號或密碼錯誤' })
+        clearAuthFailures(clientIp, identifier)
+
+        const { password_hash: _omitHash, ...safeUserRow } = userRow
+        const token = signToken(safeUserRow)
+
+        const vipResolved = resolveVipTierCycleState(safeUserRow, tiersRows)
+        safeUserRow.vip_tier_id = vipResolved.vipTierId
+        safeUserRow.cycle_spent = vipResolved.cycleSpent
+        safeUserRow.vip_tier_started_at = vipResolved.vipTierStartedAt
+        safeUserRow.vip_tier_expires_at = vipResolved.vipTierExpiresAt
+
+        const ptMeta = bundle.points_meta || {}
+        const legacyPts = Math.max(0, Math.floor(Number(safeUserRow.points || 0)))
+        const needLegacyInit = Number(ptMeta.total_cnt || 0) === 0 && legacyPts > 0
+        const activePoints = needLegacyInit ? legacyPts : Number(ptMeta.active_points || 0)
+        const pointsSummary = {
+          activePoints,
+          expiringPointsInMonth: needLegacyInit ? 0 : Number(ptMeta.expiring_soon_points || 0),
+          nearestExpiryDate: needLegacyInit || !ptMeta.nearest_expiry_at
+            ? ''
+            : new Date(ptMeta.nearest_expiry_at).toISOString().slice(0, 10)
         }
 
-        const token = signToken(userRow)
-        const profile = await loadFullUserProfile(userRow.id)
+        const maintenanceTasks = []
+        if (ptMeta.has_expired_unmarked) {
+          maintenanceTasks.push(
+            query(
+              `UPDATE point_transactions SET remaining_points = 0
+               WHERE user_id = $1 AND remaining_points > 0 AND expires_at <= NOW()`,
+              [safeUserRow.id]
+            ).catch(() => {})
+          )
+        } else if (needLegacyInit) {
+          maintenanceTasks.push(
+            query(
+              `INSERT INTO point_transactions (user_id, order_id, points, remaining_points, expires_at)
+               VALUES ($1, 'LEGACY_INIT', $2, $2, NOW() + INTERVAL '1 year')`,
+              [safeUserRow.id, legacyPts]
+            ).catch(() => {})
+          )
+        }
+
+        const pointsChanged = !needLegacyInit && activePoints !== legacyPts
+        if (needsUpgrade || vipResolved.dirty || pointsChanged) {
+          const updateClauses = []
+          const updateParams = [safeUserRow.id]
+
+          if (needsUpgrade) {
+            const newHash = await hashPassword(rawPassword)
+            updateParams.push(newHash)
+            updateClauses.push(`password_hash = $${updateParams.length}`)
+          }
+          if (vipResolved.dirty) {
+            updateParams.push(
+              vipResolved.vipTierId,
+              vipResolved.cycleSpent,
+              vipResolved.vipTierStartedAt,
+              vipResolved.vipTierExpiresAt
+            )
+            const pIdx = updateParams.length
+            updateClauses.push(
+              `vip_tier_id = $${pIdx - 3}, cycle_spent = $${pIdx - 2}, vip_tier_started_at = $${pIdx - 1}, vip_tier_expires_at = $${pIdx}`
+            )
+          }
+          if (pointsChanged) {
+            updateParams.push(activePoints)
+            updateClauses.push(`points = $${updateParams.length}`)
+          }
+
+          if (updateClauses.length > 0) {
+            maintenanceTasks.push(
+              query(`UPDATE users SET ${updateClauses.join(', ')} WHERE id = $1`, updateParams).catch(err =>
+                console.warn('[auth] user maintenance update skipped:', err.message)
+              )
+            )
+          }
+        }
+
+        if (maintenanceTasks.length > 0) {
+          await Promise.all(maintenanceTasks)
+        }
+
+        const profile = buildUserProfileResponse(
+          safeUserRow,
+          bundle.addresses,
+          bundle.coupons,
+          bundle.wishlist,
+          pointsSummary
+        )
         return res.status(200).json({ success: true, token, user: profile })
       }
 
       if (action === 'register') {
         const { name, phone, email, birthday, password } = body
-        if (!name || !email || !password) {
+        const rawPassword = String(password || '')
+        if (!name || !phone || !email || !rawPassword) {
           return res.status(400).json({ success: false, message: '請填寫完整註冊資料' })
         }
-        if (String(password).length < 6) {
-          return res.status(400).json({ success: false, message: '密碼長度至少需 6 個字元' })
+        if (rawPassword.length < 6 || rawPassword.length > MAX_PASSWORD_LENGTH) {
+          return res.status(400).json({ success: false, message: '密碼長度需為 6 至 128 個字元' })
         }
 
         const cleanEmail = String(email).trim().toLowerCase()
-        const cleanPhone = phone ? String(phone).trim() : null
+        const cleanPhone = normalizePhone(phone)
+
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+          return res.status(400).json({ success: false, message: '請輸入有效的電子郵件格式（例如 name@example.com）' })
+        }
+        if (!/^09\d{8}$/.test(cleanPhone)) {
+          return res.status(400).json({ success: false, message: '請輸入正確的台灣手機號碼（09 開頭共 10 碼數字）' })
+        }
 
         const exists = await query(
-          `SELECT id FROM users WHERE LOWER(email) = $1 OR ($2::text IS NOT NULL AND phone = $2)`,
+          `SELECT id FROM users WHERE LOWER(email) = $1 OR REGEXP_REPLACE(COALESCE(phone, ''), '\\D', '', 'g') = $2`,
           [cleanEmail, cleanPhone]
         )
         if (exists.rows.length > 0) {
@@ -248,7 +636,7 @@ export default async function handler(req, res) {
         }
 
         const newId = 'MB-' + Date.now().toString().slice(-6)
-        const hash = await bcrypt.hash(String(password), 10)
+        const hash = await hashPassword(rawPassword)
         await query(
           `INSERT INTO users (id, name, email, phone, password_hash, birthday, role, vip_tier_id, points)
            VALUES ($1, $2, $3, $4, $5, $6, 'MEMBER', 'GENERAL', 100)`,
@@ -264,11 +652,23 @@ export default async function handler(req, res) {
         const { email, phone, newPassword } = body
         const cleanEmail = String(email || '').trim().toLowerCase()
         const cleanPhone = normalizePhone(phone)
-        if (!cleanEmail || !cleanPhone || !newPassword) {
+        const rawNewPassword = String(newPassword || '')
+
+        if (!cleanEmail || !cleanPhone || !rawNewPassword) {
           return res.status(400).json({ success: false, message: '請完整填寫註冊信箱、手機號碼與新密碼' })
         }
-        if (String(newPassword).length < 6) {
-          return res.status(400).json({ success: false, message: '新密碼長度至少需 6 個字元' })
+        if (rawNewPassword.length < 6 || rawNewPassword.length > MAX_PASSWORD_LENGTH) {
+          return res.status(400).json({ success: false, message: '新密碼長度需為 6 至 128 個字元' })
+        }
+
+        const clientIp = getClientIp(req)
+        const rateStatus = checkAuthRateLimit(clientIp, `reset:${cleanEmail}`)
+        if (rateStatus.blocked) {
+          const mins = Math.max(1, Math.ceil(rateStatus.retryAfterSec / 60))
+          return res.status(429).json({
+            success: false,
+            message: `重設密碼嘗試次數過多，請於 ${mins} 分鐘後再試`
+          })
         }
 
         const uRes = await query(
@@ -276,25 +676,26 @@ export default async function handler(req, res) {
           [cleanEmail]
         )
         const userRow = uRes.rows?.[0]
-        if (!userRow) {
-          return res.status(404).json({ success: false, message: '查無此電子信箱對應的會員帳號' })
+        const dbPhone = normalizePhone(userRow?.phone)
+
+        if (!userRow || !dbPhone || dbPhone !== cleanPhone) {
+          recordAuthFailure(clientIp, `reset:${cleanEmail}`)
+          return res.status(400).json({ success: false, message: '電子信箱或手機號碼不相符，無法重設密碼' })
         }
         if (userRow.risk_status === 'BANNED') {
           return res.status(403).json({ success: false, message: '此帳號已被系統封鎖，無法重設密碼' })
         }
 
-        const dbPhone = normalizePhone(userRow.phone)
-        if (!dbPhone || dbPhone !== cleanPhone) {
-          return res.status(400).json({ success: false, message: '電子信箱與手機號碼不相符，無法重設密碼' })
-        }
-
-        const hash = await bcrypt.hash(String(newPassword), 10)
+        clearAuthFailures(clientIp, `reset:${cleanEmail}`)
+        const hash = await hashPassword(rawNewPassword)
         await query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [userRow.id, hash])
         await writeAuditLog(pool, {
-          operator: userRow.name || userRow.email,
-          ip: getClientIp(req),
+          actor: userRow.name || userRow.email,
+          role: 'MEMBER',
+          ip: clientIp,
           action: '忘記密碼重設成功',
-          detail: `會員 ${userRow.email}（手機已核對相符）完成密碼重設`
+          target: userRow.id,
+          details: `會員 ${userRow.email}（手機已核對相符）完成密碼重設`
         })
 
         return res.status(200).json({ success: true, message: 'Email 與手機號碼核對相符，密碼已重設完成，請使用新密碼登入' })
@@ -308,12 +709,13 @@ export default async function handler(req, res) {
         const { email, phone, newPassword } = body
         const cleanEmail = String(email || '').trim().toLowerCase()
         const cleanPhone = normalizePhone(phone)
+        const rawNewPassword = String(newPassword || '')
 
-        if (!cleanEmail || !cleanPhone || !newPassword) {
+        if (!cleanEmail || !cleanPhone || !rawNewPassword) {
           return res.status(400).json({ success: false, message: '請完整填寫電子信箱、手機號碼與新密碼' })
         }
-        if (String(newPassword).length < 6) {
-          return res.status(400).json({ success: false, message: '新密碼長度至少需 6 個字元' })
+        if (rawNewPassword.length < 6 || rawNewPassword.length > MAX_PASSWORD_LENGTH) {
+          return res.status(400).json({ success: false, message: '新密碼長度需為 6 至 128 個字元' })
         }
 
         const uRes = await query(`SELECT id, email, phone, name FROM users WHERE id = $1 LIMIT 1`, [authUser.id])
@@ -328,13 +730,15 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, message: '輸入的電子信箱與手機號碼與本帳號資料不相符' })
         }
 
-        const hash = await bcrypt.hash(String(newPassword), 10)
+        const hash = await hashPassword(rawNewPassword)
         await query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [userRow.id, hash])
         await writeAuditLog(pool, {
-          operator: userRow.name || userRow.email,
+          actor: userRow.name || userRow.email,
+          role: 'MEMBER',
           ip: getClientIp(req),
           action: '會員修改密碼成功',
-          detail: `會員 ${userRow.email}（手機已核對相符）完成密碼變更`
+          target: userRow.id,
+          details: `會員 ${userRow.email}（手機已核對相符）完成密碼變更`
         })
 
         return res.status(200).json({ success: true, message: 'Email 與手機號碼核對相符，密碼已更新完成！' })
@@ -366,7 +770,11 @@ export default async function handler(req, res) {
         }
 
         const tplRes = await query(
-          `SELECT * FROM coupon_templates WHERE code = $1 AND is_active = TRUE AND expiry_date >= CURRENT_DATE LIMIT 1`,
+          `SELECT * FROM coupon_templates
+           WHERE code = $1
+             AND is_active = TRUE
+             AND expiry_date >= (NOW() AT TIME ZONE 'Asia/Taipei')::date
+           LIMIT 1`,
           [cleanCode]
         )
         const tpl = tplRes.rows?.[0]
@@ -374,14 +782,21 @@ export default async function handler(req, res) {
           return res.status(404).json({ success: false, message: '無效或已過期的優惠碼' })
         }
 
-        const dup = await query(
-          `SELECT instance_id FROM user_coupons WHERE user_id = $1 AND code = $2 AND is_used = FALSE LIMIT 1`,
+        const existingCoupon = await query(
+          `SELECT instance_id, is_used
+           FROM user_coupons
+           WHERE user_id = $1 AND code = $2
+           ORDER BY is_used ASC
+           LIMIT 1`,
           [authUser.id, tpl.code]
         )
-        if (dup.rows.length > 0) {
+        if (existingCoupon.rows.length > 0) {
+          const isAlreadyUsed = Boolean(existingCoupon.rows[0].is_used)
           return res.status(409).json({
             success: false,
-            message: `您的錢包內已有【${tpl.title}】，結帳時可直接選用`
+            message: isAlreadyUsed
+              ? `優惠券【${tpl.title}】每個帳號限兌換使用一次，您已使用過此優惠券`
+              : `您的錢包內已有【${tpl.title}】，結帳時可直接選用`
           })
         }
 
@@ -484,10 +899,12 @@ export default async function handler(req, res) {
           }
 
           await writeAuditLog(client, {
-            operator: authUser.name,
+            actor: authUser.name,
+            role: 'ADMIN',
             ip: getClientIp(req),
             action: '執行派發優惠券',
-            detail: `派發【${tpl.title} (${tpl.code})】給 ${targets.rows.length} 位會員`
+            target: tpl.code,
+            details: `派發【${tpl.title} (${tpl.code})】給 ${targets.rows.length} 位會員`
           })
           return { count: targets.rows.length, title: tpl.title, code: tpl.code }
         })
@@ -553,10 +970,12 @@ export default async function handler(req, res) {
           )
         }
         await writeAuditLog(pool, {
-          operator: authUser.name,
+          actor: authUser.name,
+          role: 'ADMIN',
           ip: getClientIp(req),
           action: '更新會員資料/風控',
-          detail: `管理員更新會員 ${memberId}（VIP: ${vipTierId || '未變'}, 風控: ${riskStatus || '未變'}）`
+          target: memberId,
+          details: `管理員更新會員 ${memberId}（VIP: ${vipTierId || '未變'}, 風控: ${riskStatus || '未變'}）`
         })
         return res.status(200).json({ success: true, message: '會員資料已更新' })
       }

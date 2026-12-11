@@ -50,7 +50,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { User, ShoppingBag, Ticket, Heart, MapPin } from 'lucide-vue-next'
 import VipSummaryCard from '../components/profile/VipSummaryCard.vue'
 import ProfileOrdersTab from '../components/profile/ProfileOrdersTab.vue'
@@ -73,6 +73,12 @@ const activeTab = ref('orders')
 
 const currentUser = computed(() => authStore.user || {})
 const isUserLoggedIn = computed(() => Boolean(authStore.user?.isLoggedIn || authStore.isLoggedIn))
+
+onMounted(() => {
+  if (isUserLoggedIn.value && (adminStore.orders || []).length === 0) {
+    adminStore.fetchOrders()
+  }
+})
 
 const userOrdersCount = computed(() => {
   const allOrders = adminStore.orders || []

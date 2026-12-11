@@ -34,14 +34,12 @@
     <AuthModal :is-open="showAuthModal" @close="showAuthModal = false" />
     <CustomerServiceWidget v-if="!isAdminRoute" />
     <BottomNav v-if="!isAdminRoute" class="d-lg-none" />
-    <Analytics />
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Analytics } from '@vercel/analytics/vue'
 import Navbar from './components/Navbar.vue'
 import CartDrawer from './components/CartDrawer.vue'
 import AuthModal from './components/AuthModal.vue'
@@ -74,14 +72,16 @@ const syncAuthenticatedData = async () => {
   if (hasSyncedAuthData) return
   hasSyncedAuthData = true
 
+  // 首頁/前台啟動僅同步購物車與客服未讀狀態；訂單、會員名冊與稽核日誌改由進入會員中心或後台時才載入
   const backgroundTasks = [
     cartStore.fetchCart(),
-    adminStore.fetchOrders(),
     chatStore.fetchThreads()
   ]
 
-  if (authStore.isAdmin) {
-    backgroundTasks.push(authStore.fetchMemberList(), adminStore.fetchLogs())
+  if (route.path.startsWith('/admin') && authStore.isAdmin) {
+    backgroundTasks.push(adminStore.fetchOrders(), authStore.fetchMemberList(), adminStore.fetchLogs())
+  } else if (route.path.startsWith('/profile')) {
+    backgroundTasks.push(adminStore.fetchOrders())
   }
 
   Promise.allSettled(backgroundTasks)
@@ -96,7 +96,7 @@ onMounted(async () => {
     showToast(text, isError ? 'error' : isSuccess ? 'success' : 'info')
   }
 
-  // 若本地已有快取登入態，立即開始背景同步購物車與訂單，不等待商品 API
+  // 若本地已有快取登入態，立即開始背景同步購物車，不等待商品 API
   if (authStore.isLoggedIn) {
     syncAuthenticatedData()
   }

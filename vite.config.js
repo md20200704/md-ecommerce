@@ -84,6 +84,17 @@ export default defineConfig(({ mode }) => {
   Object.assign(process.env, env)
 
   return {
-    plugins: [vue(), localVercelApiPlugin()]
+    plugins: [vue(), localVercelApiPlugin()],
+    build: {
+      target: 'es2020',
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-vue': ['vue', 'vue-router', 'pinia'],
+            'vendor-icons': ['lucide-vue-next']
+          }
+        }
+      }
+    }
   }
 })

@@ -255,6 +255,8 @@
                 <th class="py-2.5 px-3">折扣內容與上限</th>
                 <th class="py-2.5 px-3">低消門檻</th>
                 <th class="py-2.5 px-3">到期日</th>
+                <th class="py-2.5 px-3">狀態</th>
+                <th class="py-2.5 px-3 text-end">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -273,6 +275,35 @@
                 </td>
                 <td class="py-2.5 px-3 font-monospace text-muted">NT$ {{ cpn.minSpend.toLocaleString() }}</td>
                 <td class="py-2.5 px-3 font-monospace text-muted">{{ cpn.expiryDate }}</td>
+                <td class="py-2.5 px-3">
+                  <span
+                    class="badge rounded-pill font-monospace px-2.5 py-1"
+                    :class="cpn.isActive !== false ? 'bg-success-subtle text-success border border-success-subtle' : 'bg-secondary-subtle text-secondary border'"
+                    style="font-size: 10.5px;"
+                  >
+                    {{ cpn.isActive !== false ? '啟用中' : '已停用' }}
+                  </span>
+                </td>
+                <td class="py-2.5 px-3 text-end text-nowrap">
+                  <div class="d-flex justify-content-end gap-1.5">
+                    <button
+                      type="button"
+                      class="btn btn-outline-dark btn-sm rounded-pill px-3 py-1 font-monospace"
+                      style="font-size: 11px;"
+                      @click="openEditCouponModal(cpn)"
+                    >
+                      編輯
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-outline-danger btn-sm rounded-pill px-3 py-1 font-monospace"
+                      style="font-size: 11px;"
+                      @click="handleDeleteCoupon(cpn)"
+                    >
+                      刪除
+                    </button>
+                  </div>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -703,17 +734,19 @@
       </div>
     </Teleport>
 
-    <!-- ==================== 彈窗 3：建立新優惠券 ==================== -->
+    <!-- ==================== 彈窗 3：建立 / 編輯優惠券 ==================== -->
     <Teleport to="body">
       <div v-if="showCouponModal" class="modal fade show d-block modal-backdrop-custom" tabindex="-1" style="z-index: 1070;">
         <div class="modal-dialog modal-dialog-centered" style="max-width: 480px;">
           <div class="modal-content rounded-4 border-0 p-4 shadow-xl">
             <div class="modal-header border-0 pb-2">
-              <h3 class="modal-title fs-5 fw-bold text-dark font-serif">建立新優惠券與優惠碼</h3>
+              <h3 class="modal-title fs-5 fw-bold text-dark font-serif">
+                {{ editingCouponId ? '編輯優惠券與優惠碼' : '建立新優惠券與優惠碼' }}
+              </h3>
               <button type="button" class="btn-close" @click="showCouponModal = false"></button>
             </div>
             <div class="modal-body small px-2 py-3">
-              <form @submit.prevent="createNewCoupon" class="d-flex flex-column gap-3">
+              <form @submit.prevent="saveCouponModal" class="d-flex flex-column gap-3">
                 <div class="row g-2.5">
                   <div class="col-6">
                     <label class="form-label text-secondary mb-1">優惠代碼 *</label>
@@ -763,7 +796,16 @@
                   </div>
                 </div>
 
-                <button type="submit" class="btn btn-primary w-100 rounded-pill py-2.5 fw-bold mt-2">確認建立優惠券</button>
+                <div class="form-check form-switch pt-1">
+                  <input id="couponActiveSwitch" v-model="newCouponForm.isActive" class="form-check-input" type="checkbox" style="cursor: pointer;" />
+                  <label class="form-check-label text-dark fw-semibold" for="couponActiveSwitch" style="cursor: pointer;">
+                    啟用此優惠券（停用後會員將無法輸入優惠碼領取）
+                  </label>
+                </div>
+
+                <button type="submit" class="btn btn-primary w-100 rounded-pill py-2.5 fw-bold mt-2">
+                  {{ editingCouponId ? '確認儲存修改' : '確認建立優惠券' }}
+                </button>
               </form>
             </div>
           </div>
@@ -990,50 +1032,106 @@ const getScheduleLabel = (rule) => {
   return `🗓️ 指定日期 (${rule.specificDate || '未設日期'})`
 }
 
-const executeRuleNow = (rule) => {
-  const res = authStore.dispatchCouponToMembers({
+const executeRuleNow = async (rule) => {
+  const res = await authStore.dispatchCouponToMembers({
     couponCode: rule.couponCode,
     targetGroup: rule.targetGroup,
     sourceName: rule.name
   })
-  if (res.success && adminStore.addAuditLog) {
+  if (res?.success && adminStore.addAuditLog) {
     adminStore.addAuditLog('執行派發優惠券', res.message)
   }
   showToast(
-    res.message,
-    res.success ? 'success' : 'error',
-    res.success ? '優惠券派發完成' : '派發失敗'
+    res?.message || '派發完成',
+    res?.success ? 'success' : 'error',
+    res?.success ? '優惠券派發完成' : '派發失敗'
   )
 }
 
-// ==================== 3. 建立新優惠券 ====================
+// ==================== 3. 建立 / 編輯 / 刪除優惠券 ====================
 const showCouponModal = ref(false)
+const editingCouponId = ref(null)
 const newCouponForm = reactive({
+  id: '',
   code: '',
   title: '',
   type: 'FIXED',
   value: 150,
   maxDiscount: 500,
   minSpend: 1000,
-  expiryDate: '2026-12-31'
+  expiryDate: '2026-12-31',
+  isActive: true
 })
 
 const openNewCouponModal = () => {
+  editingCouponId.value = null
+  newCouponForm.id = ''
   newCouponForm.code = ''
   newCouponForm.title = ''
   newCouponForm.type = 'FIXED'
   newCouponForm.value = 150
   newCouponForm.maxDiscount = 500
+  newCouponForm.minSpend = 1000
+  newCouponForm.expiryDate = '2026-12-31'
+  newCouponForm.isActive = true
   showCouponModal.value = true
 }
 
-const createNewCoupon = async () => {
+const openEditCouponModal = (cpn) => {
+  editingCouponId.value = cpn.id
+  newCouponForm.id = cpn.id
+  newCouponForm.code = cpn.code || ''
+  newCouponForm.title = cpn.title || ''
+  newCouponForm.type = cpn.type || 'FIXED'
+  newCouponForm.value = Number(cpn.value ?? 0)
+  newCouponForm.maxDiscount = Number(cpn.maxDiscount ?? 0)
+  newCouponForm.minSpend = Number(cpn.minSpend ?? 0)
+  newCouponForm.expiryDate = cpn.expiryDate || '2026-12-31'
+  newCouponForm.isActive = cpn.isActive !== false
+  showCouponModal.value = true
+}
+
+const saveCouponModal = async () => {
   try {
-    await marketingStore.addCouponTemplate(newCouponForm)
-    showToast('新優惠券已建立並儲存至資料庫！', 'success', '優惠券建立成功')
+    if (editingCouponId.value) {
+      await marketingStore.updateCouponTemplate(newCouponForm)
+      if (adminStore.addAuditLog) {
+        adminStore.addAuditLog('編輯優惠券', `更新優惠券【${newCouponForm.code.toUpperCase()} - ${newCouponForm.title}】`)
+      }
+      showToast('優惠券設定已更新並儲存至資料庫！', 'success', '優惠券更新成功')
+    } else {
+      await marketingStore.addCouponTemplate(newCouponForm)
+      if (adminStore.addAuditLog) {
+        adminStore.addAuditLog('新增優惠券', `建立優惠券【${newCouponForm.code.toUpperCase()} - ${newCouponForm.title}】`)
+      }
+      showToast('新優惠券已建立並儲存至資料庫！', 'success', '優惠券建立成功')
+    }
     showCouponModal.value = false
   } catch (err) {
-    showToast(err?.message || '建立優惠券失敗', 'error', '建立失敗')
+    showToast(err?.message || '儲存優惠券失敗', 'error', '操作失敗')
+  }
+}
+
+const handleDeleteCoupon = async (cpn) => {
+  const confirmed = await showConfirm(
+    `確定要刪除優惠券【${cpn.code} — ${cpn.title}】嗎？\n刪除後會員將無法再輸入此優惠碼領取。`,
+    {
+      title: '刪除優惠券',
+      confirmText: '確認刪除',
+      cancelText: '取消',
+      danger: true
+    }
+  )
+  if (!confirmed) return
+
+  try {
+    await marketingStore.deleteCouponTemplate(cpn.id)
+    if (adminStore.addAuditLog) {
+      adminStore.addAuditLog('刪除優惠券', `刪除優惠券【${cpn.code} - ${cpn.title}】`)
+    }
+    showToast(`已刪除優惠券【${cpn.code}】`, 'success', '刪除成功')
+  } catch (err) {
+    showToast(err?.message || '刪除優惠券失敗', 'error', '刪除失敗')
   }
 }
 
@@ -1102,6 +1200,8 @@ const getOrderStatusBadgeClass = (status) => {
     '待出貨': 'bg-danger-subtle text-danger border border-danger-subtle',
     '處理中': 'bg-danger-subtle text-danger border border-danger-subtle',
     '配送中': 'bg-warning-subtle text-warning-emphasis border border-warning-subtle',
+    '已送達': 'bg-primary-subtle text-primary border border-primary-subtle',
+    '已取貨': 'bg-primary-subtle text-primary border border-primary-subtle',
     '已完成': 'bg-success-subtle text-success border border-success-subtle',
     '退貨審核中': 'bg-danger text-white',
     '已取消': 'bg-secondary-subtle text-secondary'

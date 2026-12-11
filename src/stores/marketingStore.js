@@ -2,34 +2,105 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { apiRequest } from '../services/apiClient'
 
-export const useMarketingStore = defineStore('marketing', () => {
-  const banners = ref([])
-  const categoryTree = ref([])
+const MARKETING_CACHE_KEY = 'md_select_marketing_cache_v1'
 
-  const vipTiers = ref([
-    {
-      id: 'GENERAL',
-      name: '一般會員 (GENERAL)',
-      minSpend: 0,
-      maintainSpend: 0,
-      validityMonths: 12,
-      discountRate: 1.0,
-      pointsEarnRate: 100,
-      badgeColor: 'bg-secondary-subtle text-secondary',
-      description: '註冊即享基礎會員資格，實付 $1 回饋 1 點紅利（每 100 點折 $10）'
+const DEFAULT_HOME_SECTIONS = [
+  { id: 'hero-banner', name: '首頁主輪播圖文 (Hero Banner)', visible: true },
+  { id: 'featured-recommendation', name: '熱門排行與當季新品專區 (Hot & Seasonal New)', visible: true }
+]
+
+function normalizeHomeSections(raw) {
+  const inputMap = new Map()
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (item && typeof item === 'object' && item.id) {
+        inputMap.set(String(item.id), item)
+      }
     }
-  ])
-
-  const storeSettings = ref({
-    freeShippingEnabled: true,
-    freeShippingThreshold: 1500,
-    pointsMaxDiscountPercent: 50,
-    pointsEligibleCategories: null
+  }
+  return DEFAULT_HOME_SECTIONS.map((def) => {
+    const matched = inputMap.get(def.id)
+    return {
+      id: def.id,
+      name: def.name,
+      visible: matched ? matched.visible !== false : def.visible
+    }
   })
+}
+
+function loadMarketingCache() {
+  try {
+    const raw = localStorage.getItem(MARKETING_CACHE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function saveMarketingCache(payload) {
+  try {
+    localStorage.setItem(MARKETING_CACHE_KEY, JSON.stringify({
+      banners: payload.banners || [],
+      categoryTree: payload.categoryTree || [],
+      vipTiers: payload.vipTiers || [],
+      storeSettings: payload.storeSettings || null
+    }))
+  } catch {
+    // 忽略儲存限制
+  }
+}
+
+export const useMarketingStore = defineStore('marketing', () => {
+  const initialCache = typeof window !== 'undefined' ? loadMarketingCache() : null
+
+  const banners = ref(Array.isArray(initialCache?.banners) ? initialCache.banners : [])
+  const categoryTree = ref(Array.isArray(initialCache?.categoryTree) ? initialCache.categoryTree : [])
+
+  const vipTiers = ref(
+    Array.isArray(initialCache?.vipTiers) && initialCache.vipTiers.length > 0
+      ? initialCache.vipTiers
+      : [
+          {
+            id: 'GENERAL',
+            name: '一般會員 (GENERAL)',
+            minSpend: 0,
+            maintainSpend: 0,
+            validityMonths: 12,
+            discountRate: 1.0,
+            pointsEarnRate: 100,
+            badgeColor: 'bg-secondary-subtle text-secondary',
+            description: '註冊即享基礎會員資格，實付 $1 回饋 1 點紅利（每 100 點折 $10）'
+          }
+        ]
+  )
+
+  const storeSettings = ref(
+    initialCache?.storeSettings
+      ? {
+          freeShippingEnabled: initialCache.storeSettings.freeShippingEnabled !== false,
+          freeShippingThreshold: Number(initialCache.storeSettings.freeShippingThreshold ?? 1500),
+          pointsMaxDiscountPercent: Number(initialCache.storeSettings.pointsMaxDiscountPercent ?? 50),
+          pointsEligibleCategories: Array.isArray(initialCache.storeSettings.pointsEligibleCategories)
+            ? initialCache.storeSettings.pointsEligibleCategories
+            : null,
+          homeSections: normalizeHomeSections(initialCache.storeSettings.homeSections)
+        }
+      : {
+          freeShippingEnabled: true,
+          freeShippingThreshold: 1500,
+          pointsMaxDiscountPercent: 50,
+          pointsEligibleCategories: null,
+          homeSections: normalizeHomeSections(null)
+        }
+  )
+
+  const homeSections = ref(normalizeHomeSections(storeSettings.value.homeSections))
 
   const couponTemplates = ref([])
   const autoDispatchRules = ref([])
-  const isLoaded = ref(false)
+  const isLoaded = ref(Boolean(initialCache && Array.isArray(initialCache.categoryTree) && initialCache.categoryTree.length > 0))
 
   const fetchMarketingConfig = async () => {
     try {
@@ -43,18 +114,27 @@ export const useMarketingStore = defineStore('marketing', () => {
           vipTiers.value = res.vipTiers
         }
         if (res.storeSettings) {
+          const normalizedSections = normalizeHomeSections(res.storeSettings.homeSections)
           storeSettings.value = {
             freeShippingEnabled: res.storeSettings.freeShippingEnabled !== false,
             freeShippingThreshold: Number(res.storeSettings.freeShippingThreshold ?? 1500),
             pointsMaxDiscountPercent: Number(res.storeSettings.pointsMaxDiscountPercent ?? 50),
             pointsEligibleCategories: Array.isArray(res.storeSettings.pointsEligibleCategories)
               ? res.storeSettings.pointsEligibleCategories
-              : null
+              : null,
+            homeSections: normalizedSections
           }
+          homeSections.value = normalizedSections
         }
         if (Array.isArray(res.couponTemplates)) couponTemplates.value = res.couponTemplates
         if (Array.isArray(res.autoDispatchRules)) autoDispatchRules.value = res.autoDispatchRules
         isLoaded.value = true
+        saveMarketingCache({
+          banners: banners.value,
+          categoryTree: categoryTree.value,
+          vipTiers: vipTiers.value,
+          storeSettings: storeSettings.value
+        })
       }
     } catch (err) {
       console.warn('[marketingStore] 載入資料庫行銷設定失敗：', err.message)
@@ -67,7 +147,46 @@ export const useMarketingStore = defineStore('marketing', () => {
       body: JSON.stringify({ resource: 'store-settings', ...payload })
     })
     if (res.success && res.storeSettings) {
-      storeSettings.value = res.storeSettings
+      const normalizedSections = normalizeHomeSections(res.storeSettings.homeSections ?? homeSections.value)
+      storeSettings.value = {
+        ...res.storeSettings,
+        homeSections: normalizedSections
+      }
+      homeSections.value = normalizedSections
+      saveMarketingCache({
+        banners: banners.value,
+        categoryTree: categoryTree.value,
+        vipTiers: vipTiers.value,
+        storeSettings: storeSettings.value
+      })
+    }
+    return res
+  }
+
+  const isHomeSectionVisible = (sectionId) => {
+    const matched = homeSections.value.find(s => s.id === sectionId)
+    return matched ? matched.visible !== false : true
+  }
+
+  const updateHomeSections = async (sections) => {
+    const normalized = normalizeHomeSections(sections)
+    const res = await apiRequest('/api/marketing-cms', {
+      method: 'PUT',
+      body: JSON.stringify({ resource: 'home-sections', homeSections: normalized })
+    })
+    if (res.success) {
+      const saved = normalizeHomeSections(res.homeSections || normalized)
+      homeSections.value = saved
+      storeSettings.value = {
+        ...storeSettings.value,
+        homeSections: saved
+      }
+      saveMarketingCache({
+        banners: banners.value,
+        categoryTree: categoryTree.value,
+        vipTiers: vipTiers.value,
+        storeSettings: storeSettings.value
+      })
     }
     return res
   }
@@ -83,24 +202,59 @@ export const useMarketingStore = defineStore('marketing', () => {
   }
 
   const addCouponTemplate = async (couponForm) => {
+    const cleanTitle = String(couponForm.title || '').trim()
     const payload = {
       id: 'CPN-' + Date.now().toString().slice(-5),
       code: String(couponForm.code || '').trim().toUpperCase(),
-      title: String(couponForm.title || '').trim(),
+      title: cleanTitle,
       type: couponForm.type || 'FIXED',
       value: Number(couponForm.value || 0),
-      maxDiscount: couponForm.type === 'PERCENT' ? (Number(couponForm.maxDiscount) || 0) : 0,
-      minSpend: Number(couponForm.minSpend || 0),
+      maxDiscount: couponForm.type === 'PERCENT' ? Math.max(0, Number(couponForm.maxDiscount) || 0) : 0,
+      minSpend: Math.max(0, Number(couponForm.minSpend || 0)),
       expiryDate: couponForm.expiryDate,
-      isActive: true,
-      description: `${couponForm.title} 專屬優惠`
+      isActive: couponForm.isActive !== false,
+      description: couponForm.description || `${cleanTitle} 專屬優惠`
     }
-    couponTemplates.value.unshift(payload)
-    await apiRequest('/api/marketing-cms', {
+    const res = await apiRequest('/api/marketing-cms', {
       method: 'POST',
       body: JSON.stringify({ resource: 'coupon', ...payload })
     })
-    return payload
+    const saved = res.coupon || payload
+    couponTemplates.value.unshift(saved)
+    return saved
+  }
+
+  const updateCouponTemplate = async (couponForm) => {
+    const cleanTitle = String(couponForm.title || '').trim()
+    const payload = {
+      id: couponForm.id,
+      code: String(couponForm.code || '').trim().toUpperCase(),
+      title: cleanTitle,
+      type: couponForm.type || 'FIXED',
+      value: Number(couponForm.value || 0),
+      maxDiscount: couponForm.type === 'PERCENT' ? Math.max(0, Number(couponForm.maxDiscount) || 0) : 0,
+      minSpend: Math.max(0, Number(couponForm.minSpend || 0)),
+      expiryDate: couponForm.expiryDate,
+      isActive: couponForm.isActive !== false,
+      description: couponForm.description || `${cleanTitle} 專屬優惠`
+    }
+    const res = await apiRequest('/api/marketing-cms', {
+      method: 'PUT',
+      body: JSON.stringify({ resource: 'coupon', ...payload })
+    })
+    const saved = res.coupon || payload
+    const idx = couponTemplates.value.findIndex(c => c.id === saved.id)
+    if (idx > -1) {
+      couponTemplates.value[idx] = { ...couponTemplates.value[idx], ...saved }
+    }
+    return saved
+  }
+
+  const deleteCouponTemplate = async (couponId) => {
+    await apiRequest(`/api/marketing-cms?resource=coupon&id=${encodeURIComponent(couponId)}`, {
+      method: 'DELETE'
+    })
+    couponTemplates.value = couponTemplates.value.filter(c => c.id !== couponId)
   }
 
   // VIP 階級 CRUD
@@ -182,6 +336,12 @@ export const useMarketingStore = defineStore('marketing', () => {
   // CMS 主分類樹 CRUD
   const addPrimaryCategory = (payload) => {
     categoryTree.value.push(payload)
+    saveMarketingCache({
+      banners: banners.value,
+      categoryTree: categoryTree.value,
+      vipTiers: vipTiers.value,
+      storeSettings: storeSettings.value
+    })
     apiRequest('/api/marketing-cms', {
       method: 'POST',
       body: JSON.stringify({ resource: 'category', ...payload })
@@ -191,15 +351,70 @@ export const useMarketingStore = defineStore('marketing', () => {
   const updatePrimaryCategory = (idx, payload) => {
     const existing = categoryTree.value[idx]
     categoryTree.value[idx] = { ...existing, ...payload }
+    saveMarketingCache({
+      banners: banners.value,
+      categoryTree: categoryTree.value,
+      vipTiers: vipTiers.value,
+      storeSettings: storeSettings.value
+    })
     apiRequest('/api/marketing-cms', {
       method: 'PUT',
       body: JSON.stringify({ resource: 'category', id: existing?.id, ...payload })
     }).then(() => fetchMarketingConfig()).catch(err => console.error('更新分類失敗:', err))
   }
 
+  const movePrimaryCategory = async (idx, direction) => {
+    const targetIdx = idx + direction
+    if (idx < 0 || targetIdx < 0 || idx >= categoryTree.value.length || targetIdx >= categoryTree.value.length) {
+      return { success: false, message: '已達邊界位置' }
+    }
+    const prevTree = [...categoryTree.value]
+    const nextTree = [...categoryTree.value]
+    const [moved] = nextTree.splice(idx, 1)
+    nextTree.splice(targetIdx, 0, moved)
+    categoryTree.value = nextTree
+    saveMarketingCache({
+      banners: banners.value,
+      categoryTree: categoryTree.value,
+      vipTiers: vipTiers.value,
+      storeSettings: storeSettings.value
+    })
+
+    const orderedIds = nextTree.map(c => Number(c?.id)).filter(id => Number.isInteger(id) && id > 0)
+    if (orderedIds.length === nextTree.length) {
+      try {
+        const res = await apiRequest('/api/marketing-cms', {
+          method: 'PUT',
+          body: JSON.stringify({ resource: 'category-order', orderedIds })
+        })
+        if (!res?.success) {
+          throw new Error(res?.message || '排序儲存失敗')
+        }
+        return { success: true }
+      } catch (err) {
+        categoryTree.value = prevTree
+        saveMarketingCache({
+          banners: banners.value,
+          categoryTree: categoryTree.value,
+          vipTiers: vipTiers.value,
+          storeSettings: storeSettings.value
+        })
+        console.error('更新分類排序失敗:', err)
+        return { success: false, message: err.message || '排序儲存失敗' }
+      }
+    }
+    return { success: true }
+  }
+
   const deletePrimaryCategory = (idx) => {
     const target = categoryTree.value[idx]
     categoryTree.value.splice(idx, 1)
+    saveMarketingCache({
+      banners: banners.value,
+      categoryTree: categoryTree.value,
+      vipTiers: vipTiers.value,
+      storeSettings: storeSettings.value
+    })
     if (target?.id) {
       apiRequest(`/api/marketing-cms?resource=category&id=${target.id}`, {
         method: 'DELETE'
@@ -248,13 +463,18 @@ export const useMarketingStore = defineStore('marketing', () => {
     categoryTree,
     vipTiers,
     storeSettings,
+    homeSections,
     couponTemplates,
     autoDispatchRules,
     isLoaded,
     fetchMarketingConfig,
     saveStoreSettings,
+    isHomeSectionVisible,
+    updateHomeSections,
     getSubItemsByCategory,
     addCouponTemplate,
+    updateCouponTemplate,
+    deleteCouponTemplate,
     addVipTier,
     saveVipTier,
     removeVipTier,
@@ -262,6 +482,7 @@ export const useMarketingStore = defineStore('marketing', () => {
     removeAutoDispatchRule,
     addPrimaryCategory,
     updatePrimaryCategory,
+    movePrimaryCategory,
     deletePrimaryCategory,
     addBanner,
     updateBanner,

@@ -93,7 +93,7 @@
           </form>
 
           <!-- 註冊表單 -->
-          <form v-else-if="mode === 'register'" @submit.prevent="handleRegister" class="d-flex flex-column gap-2.5 small">
+          <form v-else-if="mode === 'register'" @submit.prevent="handleRegister" novalidate class="d-flex flex-column gap-2.5 small">
             <div>
               <label class="form-label text-secondary mb-1">真實姓名 *</label>
               <input
@@ -110,9 +110,17 @@
                 v-model="registerForm.phone"
                 required
                 type="tel"
+                inputmode="numeric"
+                maxlength="10"
                 class="form-control form-control-sm font-monospace md-modal-input"
-                placeholder="0912345678"
+                :class="{ 'is-invalid': showPhoneError }"
+                placeholder="請輸入 09 開頭 10 碼手機號碼"
+                @input="onRegisterPhoneInput"
+                @blur="registerTouched.phone = true"
               />
+              <div v-if="showPhoneError" class="text-danger mt-1 font-monospace" style="font-size: 11px;">
+                {{ registerPhoneError }}
+              </div>
             </div>
             <div>
               <label class="form-label text-secondary mb-1">電子郵件信箱 *</label>
@@ -121,19 +129,26 @@
                 required
                 type="email"
                 class="form-control form-control-sm font-monospace md-modal-input"
-                placeholder="example@gmail.com"
+                :class="{ 'is-invalid': showEmailError }"
+                placeholder="請輸入電子郵件（例如 name@example.com）"
+                @blur="onRegisterEmailBlur"
               />
+              <div v-if="showEmailError" class="text-danger mt-1 font-monospace" style="font-size: 11px;">
+                {{ registerEmailError }}
+              </div>
             </div>
             <div>
               <label class="form-label text-dark fw-bold mb-1">
                 🎂 會員生日 * <span class="text-muted fw-normal" style="font-size: 11px;">(享生日當月專屬禮券)</span>
               </label>
-              <input
+              <BirthdayPicker
                 v-model="registerForm.birthday"
-                required
-                type="date"
-                class="form-control form-control-sm font-monospace md-modal-input"
+                :invalid="showBirthdayError"
+                @blur="registerTouched.birthday = true"
               />
+              <div v-if="showBirthdayError" class="text-danger mt-1 font-monospace" style="font-size: 11px;">
+                請完整選擇出生年、月、日
+              </div>
             </div>
             <div>
               <label class="form-label text-secondary mb-1">設定密碼 *</label>
@@ -218,6 +233,7 @@ import { ref, reactive, computed } from 'vue'
 import { useAuthStore } from '../stores/authStore'
 import { apiRequest } from '../services/apiClient'
 import { showToast } from '../composables/useToast'
+import BirthdayPicker from './BirthdayPicker.vue'
 
 defineProps({
   isOpen: Boolean
@@ -228,6 +244,15 @@ const authStore = useAuthStore()
 
 const mode = ref('login')
 const isSubmitting = ref(false)
+const registerSubmitted = ref(false)
+const registerTouched = reactive({
+  phone: false,
+  email: false,
+  birthday: false
+})
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+const TW_PHONE_REGEX = /^09\d{8}$/
 
 const headerTitle = computed(() => {
   if (mode.value === 'login') return '會員登入'
@@ -255,6 +280,33 @@ const forgotForm = reactive({
   confirmPassword: ''
 })
 
+const registerPhoneError = computed(() => {
+  const clean = String(registerForm.phone || '').trim()
+  if (!clean) return '請輸入聯絡手機號碼'
+  if (!TW_PHONE_REGEX.test(clean)) return '請輸入正確的台灣手機號碼（09 開頭共 10 碼數字）'
+  return ''
+})
+
+const registerEmailError = computed(() => {
+  const clean = String(registerForm.email || '').trim()
+  if (!clean) return '請輸入電子郵件信箱'
+  if (!EMAIL_REGEX.test(clean)) return '請輸入有效的電子郵件格式（例如 name@example.com）'
+  return ''
+})
+
+const showPhoneError = computed(() => Boolean(registerPhoneError.value) && (registerTouched.phone || registerSubmitted.value))
+const showEmailError = computed(() => Boolean(registerEmailError.value) && (registerTouched.email || registerSubmitted.value))
+const showBirthdayError = computed(() => !registerForm.birthday && (registerTouched.birthday || registerSubmitted.value))
+
+const onRegisterPhoneInput = (e) => {
+  registerForm.phone = String(e.target.value || '').replace(/\D+/g, '').slice(0, 10)
+}
+
+const onRegisterEmailBlur = () => {
+  registerForm.email = String(registerForm.email || '').trim().toLowerCase()
+  registerTouched.email = true
+}
+
 const openForgotWithAccount = () => {
   const raw = loginForm.account.trim()
   if (raw.includes('@')) {
@@ -277,8 +329,29 @@ const handleLogin = async () => {
 }
 
 const handleRegister = async () => {
+  registerSubmitted.value = true
+  registerForm.name = String(registerForm.name || '').trim()
+  registerForm.phone = String(registerForm.phone || '').replace(/\D+/g, '').slice(0, 10)
+  registerForm.email = String(registerForm.email || '').trim().toLowerCase()
+
+  if (!registerForm.name) {
+    showToast('請輸入您的真實姓名！', 'warning', '資料未完整')
+    return
+  }
+  if (registerPhoneError.value) {
+    showToast(registerPhoneError.value, 'warning', '手機格式錯誤')
+    return
+  }
+  if (registerEmailError.value) {
+    showToast(registerEmailError.value, 'warning', '信箱格式錯誤')
+    return
+  }
   if (!registerForm.birthday) {
-    showToast('請選擇您的生日日期以享有生日禮遇！', 'warning', '資料未完整')
+    showToast('請完整選擇您的出生年、月、日以享有生日禮遇！', 'warning', '資料未完整')
+    return
+  }
+  if (String(registerForm.password || '').length < 6) {
+    showToast('密碼長度至少需 6 個字元！', 'warning', '密碼過短')
     return
   }
 

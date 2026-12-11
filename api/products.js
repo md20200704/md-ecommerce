@@ -2,19 +2,31 @@ import { pool, query, withTransaction, verifyAuth, getClientIp, writeAuditLog, e
 
 export default async function handler(req, res) {
   try {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
     const authUser = verifyAuth(req)
     const action = req.query.action || req.body?.action
 
     // GET：讀取全部商品（含多圖、SKU 明細）與評價
     if (req.method === 'GET') {
-      await ensureProductsSeasonColumn()
-      const [prodRes, imgRes, skuRes, revRes] = await Promise.all([
-        query(`SELECT * FROM products ORDER BY featured_order ASC, id DESC`),
-        query(`SELECT * FROM product_images ORDER BY sort_order ASC, id ASC`),
-        query(`SELECT * FROM product_skus ORDER BY sku_id ASC`),
-        query(`SELECT * FROM product_reviews ORDER BY created_at DESC`)
+      res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=120, stale-while-revalidate=300')
+
+      const runGetQueries = () => Promise.all([
+        query(`SELECT id, name, category, season_type, subcategory, price, original_price, cost, sales_count, tag, cover_image, description, is_published, is_hot_ranking, is_seasonal_new, featured_order FROM products ORDER BY featured_order ASC, id DESC`),
+        query(`SELECT product_id, image_url FROM product_images ORDER BY sort_order ASC, id ASC`),
+        query(`SELECT sku_id, product_id, color, size, stock FROM product_skus ORDER BY sku_id ASC`),
+        query(`SELECT id, order_id, product_id, user_name, rating, content, images_json, created_at FROM product_reviews ORDER BY created_at DESC`)
       ])
+
+      let prodRes, imgRes, skuRes, revRes
+      try {
+        ;[prodRes, imgRes, skuRes, revRes] = await runGetQueries()
+      } catch (err) {
+        if (err?.code === '42703') {
+          await ensureProductsSeasonColumn()
+          ;[prodRes, imgRes, skuRes, revRes] = await runGetQueries()
+        } else {
+          throw err
+        }
+      }
 
       const imagesMap = {}
       for (const img of imgRes.rows) {
@@ -67,6 +79,8 @@ export default async function handler(req, res) {
 
       return res.status(200).json({ success: true, products, reviews })
     }
+
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
 
     // POST：新增商品評價 或 管理員新增商品
     if (req.method === 'POST') {

@@ -127,8 +127,69 @@
             </div>
 
             <div v-else class="col-12">
-              <label class="form-label text-secondary mb-1">宅配收件地址 *</label>
-              <input v-model="form.shippingAddress" required type="text" class="form-control form-control-sm" placeholder="請輸入完整縣市、區、街道地址" />
+              <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-1">
+                <label class="form-label text-secondary mb-0">宅配收件地址 *</label>
+                <button
+                  type="button"
+                  class="btn btn-outline-dark btn-sm rounded-pill px-2.5 py-0.5 font-monospace d-inline-flex align-items-center gap-1"
+                  style="font-size: 11px;"
+                  :disabled="isLoadingSavedAddresses"
+                  @click="handleAutoFillAddress"
+                >
+                  <span>{{ isLoadingSavedAddresses ? '讀取中...' : '📍 自動填入常用地址' }}</span>
+                </button>
+              </div>
+              <input
+                v-model="form.shippingAddress"
+                required
+                type="text"
+                class="form-control form-control-sm"
+                placeholder="請輸入完整縣市、區、街道地址"
+              />
+
+              <div
+                v-if="showSavedAddressPicker && savedAddresses.length > 0"
+                class="mt-2 p-2.5 rounded-3 border bg-light d-flex flex-column gap-2"
+              >
+                <div class="d-flex align-items-center justify-content-between">
+                  <span class="font-monospace fw-bold text-dark" style="font-size: 11.5px;">
+                    會員中心已儲存地址（點擊套用）
+                  </span>
+                  <button
+                    type="button"
+                    class="btn btn-link btn-sm text-muted p-0 text-decoration-none font-monospace"
+                    style="font-size: 11px;"
+                    @click="showSavedAddressPicker = false"
+                  >
+                    收合
+                  </button>
+                </div>
+                <button
+                  v-for="addr in savedAddresses"
+                  :key="addr.id"
+                  type="button"
+                  class="btn btn-sm text-start bg-white border rounded-3 p-2.5 d-flex flex-column gap-1 saved-address-option"
+                  :class="{ 'border-dark': form.shippingAddress === formatSavedAddress(addr) }"
+                  @click="selectSavedAddress(addr)"
+                >
+                  <div class="d-flex align-items-center justify-content-between gap-2 w-100">
+                    <span class="fw-bold text-dark" style="font-size: 12px;">
+                      {{ addr.recipientName }}
+                      <span class="font-monospace text-muted fw-normal ms-1">{{ addr.phone }}</span>
+                    </span>
+                    <span
+                      v-if="addr.isDefault"
+                      class="badge bg-dark text-white rounded-pill font-monospace"
+                      style="font-size: 10px;"
+                    >
+                      預設
+                    </span>
+                  </div>
+                  <div class="text-secondary" style="font-size: 12px;">
+                    {{ addr.city }} {{ addr.district }} {{ addr.detail }}
+                  </div>
+                </button>
+              </div>
             </div>
 
             <div class="col-12 pt-2 border-top">
@@ -247,11 +308,11 @@
                   v-model.number="pointsToUse"
                   type="number"
                   min="0"
-                  step="10"
+                  step="100"
                   :max="maxUsablePoints"
                   :disabled="maxUsablePoints === 0"
                   class="form-control font-monospace"
-                  placeholder="輸入 10 的倍數..."
+                  placeholder="輸入 100 的倍數..."
                 />
                 <span class="input-group-text font-monospace bg-white">點 (100點折$10)</span>
               </div>
@@ -335,10 +396,16 @@ const marketingStore = useMarketingStore()
 const productStore = useProductStore()
 
 const isSubmitting = ref(false)
+const isLoadingSavedAddresses = ref(false)
+const showSavedAddressPicker = ref(false)
 const checkoutItems = computed(() => cartStore.selectedItems)
 const pendingSelectedIds = ref(null)
 const hasAppliedSnapshot = ref(false)
 const isReturningFromMap = ref(route.query.cvsSelected === '1')
+
+const savedAddresses = computed(() =>
+  Array.isArray(authStore.user?.savedAddresses) ? authStore.user.savedAddresses : []
+)
 
 const removeCheckoutItem = (cartItemId) => {
   cartStore.removeItem(cartItemId)
@@ -357,16 +424,100 @@ const form = reactive({
   storeId: '',
   storeName: '',
   storeAddress: '',
-  shippingAddress: '台北市中正區忠孝西路一段 100 號 8 樓',
+  shippingAddress: '',
   paymentMethod: 'LINE Pay'
 })
+
+const formatSavedAddress = (addr) => {
+  if (!addr) return ''
+  return [addr.city, addr.district, addr.detail].map(v => String(v || '').trim()).filter(Boolean).join('')
+}
+
+const applySavedAddressToForm = (addr, { closePicker = false } = {}) => {
+  if (!addr) return
+  const fullAddr = formatSavedAddress(addr)
+  if (fullAddr) form.shippingAddress = fullAddr
+  if (!form.recipientName.trim() && addr.recipientName) {
+    form.recipientName = String(addr.recipientName).trim()
+  }
+  if (!form.phone.trim() && addr.phone) {
+    form.phone = String(addr.phone).trim()
+  }
+  if (closePicker) {
+    showSavedAddressPicker.value = false
+  }
+  showToast('已自動填入會員中心常用收件地址！', 'success', '已帶入地址')
+}
+
+const selectSavedAddress = (addr) => {
+  applySavedAddressToForm(addr, { closePicker: true })
+}
+
+const handleAutoFillAddress = async () => {
+  if (!authStore.isLoggedIn) {
+    showToast('請先登入會員帳號，即可自動填入常用收件地址！', 'warning', '尚未登入')
+    return
+  }
+
+  if (savedAddresses.value.length === 0) {
+    isLoadingSavedAddresses.value = true
+    try {
+      await authStore.initSession(true)
+    } finally {
+      isLoadingSavedAddresses.value = false
+    }
+  }
+
+  const list = savedAddresses.value
+  if (list.length === 0) {
+    showToast('會員中心尚未儲存常用收件地址，請先至會員中心新增！', 'info', '尚無常用地址')
+    return
+  }
+
+  if (list.length === 1) {
+    applySavedAddressToForm(list[0], { closePicker: true })
+    return
+  }
+
+  const defaultAddr = list.find(a => a.isDefault) || list[0]
+  applySavedAddressToForm(defaultAddr, { closePicker: false })
+  showSavedAddressPicker.value = true
+}
 
 const selectedCouponId = ref('')
 const appliedCoupon = ref(null)
 const inputCouponCode = ref('')
 const currentUser = computed(() => authStore.user || {})
+const getTaipeiYmd = (dateInput = new Date()) => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Taipei',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date(dateInput))
+  } catch {
+    return ''
+  }
+}
+
+const usedLifetimeCouponCodes = computed(() => {
+  const codes = new Set()
+  for (const c of currentUser.value.myCoupons || []) {
+    if (c.isUsed && c.code) {
+      codes.add(c.code)
+    }
+  }
+  return codes
+})
+
 const availableCoupons = computed(() => {
-  return (authStore.availableUserCoupons || currentUser.value.myCoupons || []).filter(c => !c.isUsed)
+  const todayYmd = getTaipeiYmd()
+  return (authStore.availableUserCoupons || currentUser.value.myCoupons || []).filter(c => {
+    if (c.isUsed) return false
+    if (c.expiryDate && c.expiryDate < todayYmd) return false
+    return true
+  })
 })
 const currentUserPoints = computed(() => Number(currentUser.value.points || 0))
 const pointsToUse = ref(0)
@@ -424,6 +575,11 @@ watch(
 )
 
 onMounted(() => {
+  marketingStore.fetchMarketingConfig()
+  if (!Array.isArray(productStore.products) || productStore.products.length === 0) {
+    productStore.fetchProducts()
+  }
+
   if (isReturningFromMap.value) {
     try {
       const rawDraft = sessionStorage.getItem(CHECKOUT_DRAFT_KEY)
@@ -480,12 +636,6 @@ watch(
     if (!form.recipientName && u.name) form.recipientName = u.name
     if (!form.phone && u.phone) form.phone = u.phone
     if (!form.email && u.email) form.email = u.email
-    if (Array.isArray(u.savedAddresses) && u.savedAddresses.length > 0) {
-      const defAddr = u.savedAddresses.find(a => a.isDefault) || u.savedAddresses[0]
-      if (defAddr && form.shippingAddress === '台北市中正區忠孝西路一段 100 號 8 樓') {
-        form.shippingAddress = `${defAddr.city}${defAddr.district}${defAddr.detail}`
-      }
-    }
   },
   { immediate: true, deep: true }
 )
@@ -526,7 +676,18 @@ const applyCoupon = () => {
     return
   }
   const found = availableCoupons.value.find(c => c.instanceId === selectedCouponId.value)
-  if (found && cartStore.totalPrice >= found.minSpend) {
+  if (!found) {
+    selectedCouponId.value = ''
+    appliedCoupon.value = null
+    return
+  }
+  if (usedLifetimeCouponCodes.value.has(found.code)) {
+    showToast(`優惠券【${found.title}】每個帳號限使用一次，您已使用過此優惠券！`, 'warning', '無法套用優惠券')
+    selectedCouponId.value = ''
+    appliedCoupon.value = null
+    return
+  }
+  if (cartStore.totalPrice >= found.minSpend) {
     appliedCoupon.value = found
   } else {
     showToast('未達此優惠券之低消門檻！', 'warning', '無法套用優惠券')
@@ -598,11 +759,11 @@ const maxUsablePoints = computed(() => {
   const subtotalAfterCoupon = Math.max(0, cartStore.totalPrice - couponDiscountAmount.value)
   const categoryCapTwd = Math.floor(eligibleSubtotalForPoints.value * (pointsMaxPercent.value / 100))
   const maxDiscountTwd = Math.min(subtotalAfterCoupon, categoryCapTwd)
-  return Math.min(Math.floor(currentUserPoints.value / 10) * 10, maxDiscountTwd * 10)
+  return Math.min(Math.floor(currentUserPoints.value / 100) * 100, Math.floor(maxDiscountTwd / 10) * 100)
 })
 
 const effectivePointsUsed = computed(() =>
-  Math.min(maxUsablePoints.value, Math.max(0, Math.floor((Number(pointsToUse.value) || 0) / 10) * 10))
+  Math.min(maxUsablePoints.value, Math.max(0, Math.floor((Number(pointsToUse.value) || 0) / 100) * 100))
 )
 
 const pointsDiscountAmount = computed(() => Math.floor(effectivePointsUsed.value / 10))
@@ -752,3 +913,13 @@ const submitOrder = async () => {
   }
 }
 </script>
+
+<style scoped>
+.saved-address-option {
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.saved-address-option:hover {
+  border-color: #2d2621 !important;
+  background-color: #fcfaf7 !important;
+}
+</style>

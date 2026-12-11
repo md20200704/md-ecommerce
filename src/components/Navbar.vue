@@ -1,7 +1,4 @@
 <template>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&family=Gochi+Hand&family=Mali:wght@500&family=Pacifico&family=Patrick+Hand&display=swap" rel="stylesheet">
   <div>
     <header class="navbar-fixed-top bg-white border-bottom shadow-2xs">
       <nav class="navbar-grid-container px-3 px-md-4 px-xl-5 py-2 py-lg-2.5">
@@ -16,6 +13,9 @@
               <img
                 :src="brandLogo"
                 alt="M & D 品牌小鹿 Logo"
+                width="44"
+                height="44"
+                decoding="async"
                 class="brand-logo-img"
               />
             </span>
@@ -29,6 +29,13 @@
         </div>
 
         <ul class="nav d-none d-lg-flex align-items-center justify-content-center gap-2 gap-xl-3 mb-0">
+          <!-- 首次無快取冷啟動時的輕量骨架佔位，避免導覽列閃爍或跳動 -->
+          <template v-if="!marketingStore.isLoaded && marketingStore.categoryTree.length === 0">
+            <li v-for="n in 4" :key="'nav-sk-' + n" class="nav-item px-2">
+              <span class="nav-cat-skeleton"></span>
+            </li>
+          </template>
+
           <li
             v-for="cat in marketingStore.categoryTree"
             :key="cat.name"
@@ -138,7 +145,6 @@ import brandLogo from '../assets/logo.jpg'
 import { useMarketingStore } from '../stores/marketingStore'
 import { useAuthStore } from '../stores/authStore'
 import { useCartStore } from '../stores/cartStore'
-
 
 defineEmits(['open-auth'])
 
@@ -286,6 +292,21 @@ const goToCategory = (mainCategory, subCategory) => {
     align-items: center;
     gap: 1rem;
   }
+}
+
+.nav-cat-skeleton {
+  display: inline-block;
+  width: 56px;
+  height: 16px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f2ede6 25%, #faf8f5 50%, #f2ede6 75%);
+  background-size: 200% 100%;
+  animation: navPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes navPulse {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 .nav-cat-btn {

@@ -60,9 +60,21 @@
         </div>
         <h1 class="h5 fw-bold text-dark font-serif mb-2">LINE Pay 付款確認失敗</h1>
         <p class="small text-danger font-monospace mb-4">{{ errorMessage }}</p>
-        <router-link to="/checkout" class="btn btn-dark rounded-pill px-4 py-2.5 fw-bold font-monospace" style="font-size: 12.5px;">
-          返回結帳頁面重試
-        </router-link>
+        <div class="d-flex flex-column flex-sm-row justify-content-center gap-2.5">
+          <button
+            v-if="orderInfo.orderId && canRetryPayment"
+            type="button"
+            class="btn btn-dark rounded-pill px-4 py-2.5 fw-bold font-monospace"
+            style="font-size: 12.5px;"
+            :disabled="isRetrying"
+            @click="retryOrderPayment"
+          >
+            {{ isRetrying ? '正在開啟 LINE Pay...' : '重新發起 LINE Pay 付款' }}
+          </button>
+          <router-link to="/profile" class="btn btn-outline-dark rounded-pill px-4 py-2.5 font-monospace" style="font-size: 12.5px;">
+            前往會員中心查看訂單
+          </router-link>
+        </div>
       </div>
 
     </div>
@@ -70,12 +82,14 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useCartStore } from '../stores/cartStore'
 import { useAdminStore } from '../stores/adminStore'
 import { useAuthStore } from '../stores/authStore'
 import { useProductStore } from '../stores/productStore'
+import { getAuthToken } from '../services/apiClient'
+import { showToast } from '../composables/useToast'
 
 const route = useRoute()
 const cartStore = useCartStore()
@@ -85,11 +99,43 @@ const productStore = useProductStore()
 
 const status = ref('CONFIRMING')
 const errorMessage = ref('')
+const isRetrying = ref(false)
+const canRetryPayment = computed(() => Boolean(getAuthToken()))
 const transactionId = ref(String(route.query.transactionId || ''))
 const orderInfo = reactive({
   orderId: String(route.query.orderId || ''),
   amount: Number(route.query.amount || 0)
 })
+
+const retryOrderPayment = async () => {
+  if (!orderInfo.orderId || isRetrying.value) return
+  isRetrying.value = true
+  try {
+    const token = getAuthToken()
+    const res = await fetch('/api/linepay-request', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify({
+        retryOrderId: orderInfo.orderId,
+        returnTo: 'profile',
+        originUrl: window.location.origin
+      })
+    })
+    const data = await res.json()
+    if (data.success && data.paymentUrl) {
+      window.location.href = data.paymentUrl
+    } else {
+      showToast(data.message || '無法重新發起付款，請前往會員中心確認訂單狀態', 'error', '重新付款失敗')
+    }
+  } catch (err) {
+    showToast('連線至付款服務失敗：' + err.message, 'error', '連線異常')
+  } finally {
+    isRetrying.value = false
+  }
+}
 
 onMounted(async () => {
   const txId = String(route.query.transactionId || '')
@@ -115,7 +161,7 @@ onMounted(async () => {
         productStore.fetchProducts(),
         adminStore.fetchOrders(),
         cartStore.fetchCart(),
-        authStore.initSession()
+        authStore.initSession(true)
       ])
       status.value = 'SUCCESS'
     } else {

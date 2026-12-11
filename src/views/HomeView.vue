@@ -3,6 +3,7 @@
     
     <!-- ==================== 1. 主輪播 Banner ==================== -->
     <section
+      v-if="marketingStore.isHomeSectionVisible('hero-banner')"
       class="hero-banner-section position-relative overflow-hidden rounded-4 mb-4 mb-md-5 shadow-xs bg-light"
       @mouseenter="stopAutoplay"
       @mouseleave="startAutoplay"
@@ -83,7 +84,7 @@
     </section>
 
     <!-- ==================== 2. 首頁專屬：「熱門排行 / 當季新品」推薦專區 ==================== -->
-    <section class="featured-recommendation-section mb-5">
+    <section v-if="marketingStore.isHomeSectionVisible('featured-recommendation')" class="featured-recommendation-section mb-5">
       <div class="card-korean featured-card-shell p-3 p-sm-4 p-md-4.5 border">
         
         <!-- 頂部切換頁籤與標題說明 -->
@@ -147,6 +148,15 @@
           <div>正在為您載入推薦選品，或可至後台開啟商品推薦標記</div>
         </div>
       </div>
+    </section>
+
+    <section
+      v-if="!marketingStore.isHomeSectionVisible('hero-banner') && !marketingStore.isHomeSectionVisible('featured-recommendation')"
+      class="text-center py-5 my-4 text-muted small bg-light rounded-4 border"
+    >
+      <Package class="mb-2 opacity-40" style="width: 36px; height: 36px;" />
+      <div class="fw-semibold text-dark mb-1">首頁版面區塊目前已全部設為隱藏</div>
+      <div>請至後台「首頁輪播與版面管理」開啟欲顯示的首頁模組，或直接從上方導覽列逛逛商品。</div>
     </section>
 
   </main>

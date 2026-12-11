@@ -2,9 +2,43 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { apiRequest } from '../services/apiClient'
 
+const PRODUCTS_CACHE_KEY = 'md_select_products_cache_v1'
+
+function loadProductsCache() {
+  try {
+    const raw = localStorage.getItem(PRODUCTS_CACHE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && Array.isArray(parsed.products) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function saveProductsCache(products, reviews) {
+  try {
+    const compactProducts = (products || []).map(p => ({
+      ...p,
+      // 若圖片為大型 base64 則不寫入本機快取，避免超過 localStorage 容量
+      image: typeof p.image === 'string' && p.image.startsWith('data:') ? '' : p.image,
+      images: Array.isArray(p.images)
+        ? p.images.filter(u => typeof u === 'string' && !u.startsWith('data:')).slice(0, 2)
+        : []
+    }))
+    const payload = JSON.stringify({ products: compactProducts, reviews: (reviews || []).slice(0, 100) })
+    if (payload.length < 1_500_000) {
+      localStorage.setItem(PRODUCTS_CACHE_KEY, payload)
+    }
+  } catch {
+    // 忽略儲存限制
+  }
+}
+
 export const useProductStore = defineStore('product', () => {
-  const products = ref([])
-  const reviews = ref([])
+  const initialCache = typeof window !== 'undefined' ? loadProductsCache() : null
+
+  const products = ref(initialCache?.products || [])
+  const reviews = ref(initialCache?.reviews || [])
   const categories = ref(['ALL', 'Top 上衣', 'Outer 外套', 'Bottom 下身', 'Dress 洋裝 / 套裝', 'Accessories 配件'])
   const selectedCategory = ref('ALL')
   const sortBy = ref('default')
@@ -13,12 +47,14 @@ export const useProductStore = defineStore('product', () => {
   const isLoading = ref(false)
 
   const fetchProducts = async () => {
-    isLoading.value = true
+    const hasCache = products.value.length > 0
+    if (!hasCache) isLoading.value = true
     try {
       const res = await apiRequest('/api/products')
       if (res.success) {
         products.value = res.products || []
         reviews.value = res.reviews || []
+        saveProductsCache(products.value, reviews.value)
       }
     } catch (err) {
       console.warn('[productStore] 載入資料庫商品失敗：', err.message)
@@ -38,6 +74,7 @@ export const useProductStore = defineStore('product', () => {
 
   const deleteProduct = async (productId) => {
     products.value = products.value.filter(p => Number(p.id) !== Number(productId))
+    saveProductsCache(products.value, reviews.value)
     return apiRequest(`/api/products?id=${productId}`, { method: 'DELETE' })
   }
 
@@ -58,6 +95,7 @@ export const useProductStore = defineStore('product', () => {
         body: JSON.stringify({ action: 'add-review', ...newRev })
       })
       reviews.value.unshift(newRev)
+      saveProductsCache(products.value, reviews.value)
       return {
         success: true,
         message: '感謝您的真實評價與穿搭分享！評價已發布至商品頁面。',

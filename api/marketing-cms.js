@@ -1,5 +1,37 @@
 import { query, withTransaction, verifyAuth, getClientIp, writeAuditLog, ensureStoreSettingsTable, getStoreSettings, ensureVipTierColumns } from './_lib/db.js'
 
+const DEFAULT_HOME_SECTIONS = [
+  { id: 'hero-banner', name: '首頁主輪播圖文 (Hero Banner)', visible: true },
+  { id: 'featured-recommendation', name: '熱門排行與當季新品專區 (Hot & Seasonal New)', visible: true }
+]
+
+function normalizeHomeSections(raw) {
+  const inputMap = new Map()
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (item && typeof item === 'object' && item.id) {
+        inputMap.set(String(item.id), item)
+      }
+    }
+  }
+  return DEFAULT_HOME_SECTIONS.map((def) => {
+    const matched = inputMap.get(def.id)
+    return {
+      id: def.id,
+      name: def.name,
+      visible: matched ? matched.visible !== false : def.visible
+    }
+  })
+}
+
+async function ensureHomeSectionsColumn(executor = { query }) {
+  await ensureStoreSettingsTable(executor)
+  await executor.query(`
+    ALTER TABLE store_settings
+    ADD COLUMN IF NOT EXISTS home_sections JSONB DEFAULT NULL
+  `)
+}
+
 function buildCategoryTree(rows) {
   const primaries = rows.filter(r => r.level === 1)
   return primaries.map(p => {
@@ -23,7 +55,7 @@ export default async function handler(req, res) {
 
     // GET：一次載入所有前台/後台行銷與 CMS 設定
     if (req.method === 'GET') {
-      await ensureVipTierColumns()
+      res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=120, stale-while-revalidate=300')
       const [bannersRes, catsRes, tiersRes, couponsRes, rulesRes, storeSettings] = await Promise.all([
         query(`SELECT * FROM cms_banners ORDER BY sort_order ASC, id ASC`),
         query(`SELECT * FROM categories WHERE is_active = TRUE ORDER BY level ASC, sort_order ASC, id ASC`),
@@ -33,9 +65,23 @@ export default async function handler(req, res) {
         getStoreSettings()
       ])
 
+      let resolvedHomeSections = storeSettings?.homeSections
+      if (!Array.isArray(resolvedHomeSections)) {
+        try {
+          await ensureHomeSectionsColumn()
+          const secRes = await query(`SELECT home_sections FROM store_settings WHERE id = 1 LIMIT 1`)
+          resolvedHomeSections = normalizeHomeSections(secRes.rows[0]?.home_sections)
+        } catch {
+          resolvedHomeSections = normalizeHomeSections(null)
+        }
+      }
+
       return res.status(200).json({
         success: true,
-        storeSettings,
+        storeSettings: {
+          ...storeSettings,
+          homeSections: normalizeHomeSections(resolvedHomeSections)
+        },
         banners: bannersRes.rows.map(b => ({
           id: b.id,
           tag: b.tag || '',
@@ -85,6 +131,8 @@ export default async function handler(req, res) {
       })
     }
 
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+
     if (!authUser || authUser.role !== 'ADMIN') {
       return res.status(403).json({ success: false, message: '僅限管理員操作' })
     }
@@ -131,14 +179,33 @@ export default async function handler(req, res) {
         })
       })
 
+      const updatedSettings = await getStoreSettings()
       return res.status(200).json({
         success: true,
-        storeSettings: {
-          freeShippingEnabled,
-          freeShippingThreshold,
-          pointsMaxDiscountPercent,
-          pointsEligibleCategories
-        }
+        storeSettings: updatedSettings
+      })
+    }
+
+    // 首頁版面區塊開關設定
+    if (resource === 'home-sections' && (req.method === 'POST' || req.method === 'PUT')) {
+      const normalized = normalizeHomeSections(req.body?.homeSections)
+      await withTransaction(async (client) => {
+        await ensureHomeSectionsColumn(client)
+        await client.query(
+          `UPDATE store_settings SET home_sections = $1::jsonb, updated_at = NOW() WHERE id = 1`,
+          [JSON.stringify(normalized)]
+        )
+        const summary = normalized.map(s => `${s.id}:${s.visible ? '顯示' : '隱藏'}`).join('、')
+        await writeAuditLog(client, {
+          operator: authUser.name,
+          ip: getClientIp(req),
+          action: '更新首頁版面區塊開關',
+          detail: summary
+        })
+      })
+      return res.status(200).json({
+        success: true,
+        homeSections: normalized
       })
     }
 
@@ -171,21 +238,87 @@ export default async function handler(req, res) {
     // 優惠券模板 CRUD
     if (resource === 'coupon') {
       if (req.method === 'POST' || req.method === 'PUT') {
-        const c = req.body
-        const id = c.id || 'CPN-' + Date.now().toString().slice(-5)
-        await query(
-          `INSERT INTO coupon_templates (id, code, title, type, value, max_discount, min_spend, expiry_date, is_active, description)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-           ON CONFLICT (id) DO UPDATE
-           SET code = EXCLUDED.code, title = EXCLUDED.title, type = EXCLUDED.type, value = EXCLUDED.value,
-               max_discount = EXCLUDED.max_discount, min_spend = EXCLUDED.min_spend,
-               expiry_date = EXCLUDED.expiry_date, is_active = EXCLUDED.is_active, description = EXCLUDED.description`,
-          [id, c.code.trim().toUpperCase(), c.title, c.type, Number(c.value), Number(c.maxDiscount || 0), Number(c.minSpend || 0), c.expiryDate, c.isActive !== false, c.description || '']
+        const c = req.body || {}
+        const id = String(c.id || 'CPN-' + Date.now().toString().slice(-5)).trim()
+        const cleanCode = String(c.code || '').trim().toUpperCase()
+        const cleanTitle = String(c.title || '').trim()
+        if (!cleanCode || !cleanTitle) {
+          return res.status(400).json({ success: false, message: '請填寫優惠代碼與優惠券標題' })
+        }
+
+        const dupCode = await query(
+          `SELECT id FROM coupon_templates WHERE UPPER(code) = $1 AND id <> $2 LIMIT 1`,
+          [cleanCode, id]
         )
-        return res.status(200).json({ success: true, id })
+        if (dupCode.rows.length > 0) {
+          return res.status(409).json({ success: false, message: `優惠代碼【${cleanCode}】已存在，請使用其他代碼` })
+        }
+
+        const saved = await withTransaction(async (client) => {
+          const upsertRes = await client.query(
+            `INSERT INTO coupon_templates (id, code, title, type, value, max_discount, min_spend, expiry_date, is_active, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (id) DO UPDATE
+             SET code = EXCLUDED.code, title = EXCLUDED.title, type = EXCLUDED.type, value = EXCLUDED.value,
+                 max_discount = EXCLUDED.max_discount, min_spend = EXCLUDED.min_spend,
+                 expiry_date = EXCLUDED.expiry_date, is_active = EXCLUDED.is_active, description = EXCLUDED.description
+             RETURNING *`,
+            [
+              id,
+              cleanCode,
+              cleanTitle,
+              c.type || 'FIXED',
+              Number(c.value || 0),
+              c.type === 'PERCENT' ? Math.max(0, Number(c.maxDiscount || 0)) : 0,
+              Math.max(0, Number(c.minSpend || 0)),
+              c.expiryDate,
+              c.isActive !== false,
+              c.description || `${cleanTitle} 專屬優惠`
+            ]
+          )
+          await writeAuditLog(client, {
+            operator: authUser.name,
+            ip: getClientIp(req),
+            action: req.method === 'PUT' ? '編輯優惠券模板' : '新增優惠券模板',
+            detail: `${req.method === 'PUT' ? '更新' : '建立'}優惠券【${cleanCode} - ${cleanTitle}】`
+          })
+          return upsertRes.rows[0]
+        })
+
+        return res.status(200).json({
+          success: true,
+          id,
+          coupon: {
+            id: saved.id,
+            code: saved.code,
+            title: saved.title,
+            type: saved.type,
+            value: Number(saved.value),
+            maxDiscount: Number(saved.max_discount),
+            minSpend: Number(saved.min_spend),
+            expiryDate: saved.expiry_date ? saved.expiry_date.toISOString().slice(0, 10) : '',
+            isActive: saved.is_active,
+            description: saved.description
+          }
+        })
       }
       if (req.method === 'DELETE') {
-        await query(`DELETE FROM coupon_templates WHERE id = $1`, [req.query.id || req.body?.id])
+        const targetId = String(req.query.id || req.body?.id || '').trim()
+        if (!targetId) {
+          return res.status(400).json({ success: false, message: '缺少優惠券 ID' })
+        }
+        await withTransaction(async (client) => {
+          const existing = await client.query(`SELECT id, code, title FROM coupon_templates WHERE id = $1 LIMIT 1`, [targetId])
+          await client.query(`UPDATE user_coupons SET template_id = NULL WHERE template_id = $1`, [targetId])
+          await client.query(`DELETE FROM coupon_templates WHERE id = $1`, [targetId])
+          const cpn = existing.rows[0]
+          await writeAuditLog(client, {
+            operator: authUser.name,
+            ip: getClientIp(req),
+            action: '刪除優惠券模板',
+            detail: cpn ? `刪除優惠券【${cpn.code} - ${cpn.title}】` : `刪除優惠券 ID: ${targetId}`
+          })
+        })
         return res.status(200).json({ success: true })
       }
     }
@@ -236,16 +369,49 @@ export default async function handler(req, res) {
       }
     }
 
+    // CMS 主分類排序更新
+    if (resource === 'category-order' && (req.method === 'POST' || req.method === 'PUT')) {
+      const orderedIds = Array.isArray(req.body?.orderedIds)
+        ? req.body.orderedIds.map(id => Number(id)).filter(id => Number.isInteger(id) && id > 0)
+        : []
+      if (orderedIds.length === 0) {
+        return res.status(400).json({ success: false, message: '缺少有效的分類排序資料' })
+      }
+      await withTransaction(async (client) => {
+        for (let i = 0; i < orderedIds.length; i++) {
+          await client.query(
+            `UPDATE categories SET sort_order = $2 WHERE id = $1 AND level = 1`,
+            [orderedIds[i], i + 1]
+          )
+        }
+        await writeAuditLog(client, {
+          operator: authUser.name,
+          ip: getClientIp(req),
+          action: '更新導覽主分類排序',
+          detail: `更新主分類順序 IDs: ${orderedIds.join(', ')}`
+        })
+      })
+      return res.status(200).json({ success: true })
+    }
+
     // CMS 分類樹儲存（整棵主分類取代更新）
     if (resource === 'category' && (req.method === 'POST' || req.method === 'PUT')) {
       const { id, name, subcategories = [] } = req.body
       await withTransaction(async (client) => {
+        let sortOrder = 1
         if (id) {
+          const prevRes = await client.query(`SELECT sort_order FROM categories WHERE id = $1 LIMIT 1`, [Number(id)])
+          if (prevRes.rows[0]?.sort_order != null) {
+            sortOrder = Number(prevRes.rows[0].sort_order)
+          }
           await client.query(`DELETE FROM categories WHERE id = $1`, [Number(id)])
+        } else {
+          const maxRes = await client.query(`SELECT COALESCE(MAX(sort_order), 0)::int AS max_order FROM categories WHERE level = 1`)
+          sortOrder = Number(maxRes.rows[0]?.max_order || 0) + 1
         }
         const pRes = await client.query(
-          `INSERT INTO categories (parent_id, level, name, sort_order) VALUES (NULL, 1, $1, 1) RETURNING id`,
-          [name]
+          `INSERT INTO categories (parent_id, level, name, sort_order) VALUES (NULL, 1, $1, $2) RETURNING id`,
+          [name, sortOrder]
         )
         const primaryId = pRes.rows[0].id
         for (let i = 0; i < subcategories.length; i++) {

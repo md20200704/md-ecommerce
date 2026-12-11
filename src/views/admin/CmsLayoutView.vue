@@ -36,8 +36,8 @@
                     type="button"
                     class="btn btn-light btn-sm p-0 border rounded-circle d-flex align-items-center justify-content-center"
                     style="width: 22px; height: 22px;"
-                    :disabled="idx === 0"
-                    @click="marketingStore.movePrimaryCategory(idx, -1)"
+                    :disabled="idx === 0 || isMovingCategory"
+                    @click="handleMoveCategory(idx, -1)"
                   >
                     ▲
                   </button>
@@ -45,8 +45,8 @@
                     type="button"
                     class="btn btn-light btn-sm p-0 border rounded-circle d-flex align-items-center justify-content-center"
                     style="width: 22px; height: 22px;"
-                    :disabled="idx === marketingStore.categoryTree.length - 1"
-                    @click="marketingStore.movePrimaryCategory(idx, 1)"
+                    :disabled="idx === marketingStore.categoryTree.length - 1 || isMovingCategory"
+                    @click="handleMoveCategory(idx, 1)"
                   >
                     ▼
                   </button>
@@ -185,7 +185,7 @@
 
       <div class="d-flex flex-column gap-2.5">
         <div
-          v-for="sec in adminStore.homeSections"
+          v-for="sec in marketingStore.homeSections"
           :key="sec.id"
           class="d-flex justify-content-between align-items-center p-3 rounded-3 border bg-light"
         >
@@ -194,14 +194,25 @@
             <span class="font-monospace text-muted small" style="font-size: 11px;">ID: {{ sec.id }}</span>
           </div>
 
-          <div class="form-check form-switch m-0">
-            <input
-              class="form-check-input"
-              type="checkbox"
-              role="switch"
-              :id="'switch-' + sec.id"
-              v-model="sec.visible"
-            />
+          <div class="d-flex align-items-center gap-2.5">
+            <span
+              class="badge rounded-pill font-monospace"
+              :class="sec.visible !== false ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary'"
+              style="font-size: 10.5px;"
+            >
+              {{ sec.visible !== false ? '顯示中' : '已隱藏' }}
+            </span>
+            <div class="form-check form-switch m-0">
+              <input
+                class="form-check-input"
+                type="checkbox"
+                role="switch"
+                :id="'switch-' + sec.id"
+                :checked="sec.visible !== false"
+                :disabled="isSavingSections"
+                @change="toggleHomeSection(sec, $event.target.checked)"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -580,6 +591,25 @@ const saveCategory = () => {
   showCatModal.value = false
 }
 
+const isMovingCategory = ref(false)
+
+const handleMoveCategory = async (idx, direction) => {
+  if (isMovingCategory.value) return
+  isMovingCategory.value = true
+  try {
+    const targetName = marketingStore.categoryTree[idx]?.name || ''
+    const res = await marketingStore.movePrimaryCategory(idx, direction)
+    if (!res?.success) {
+      showToast(res?.message || '更新分類順序失敗，請稍後再試。', 'danger', '排序儲存失敗')
+      return
+    }
+    adminStore.addAuditLog('更新導覽主分類排序', `調整分類【${targetName}】順序（${direction < 0 ? '上移' : '下移'}）`)
+    showToast(`已更新分類【${targetName}】顯示順序並同步前台。`, 'success', '排序已更新')
+  } finally {
+    isMovingCategory.value = false
+  }
+}
+
 const handleDeleteCat = async (idx, cat) => {
   const confirmed = await showConfirm(`確定要刪除導覽主分類【${cat.name}】嗎？`, {
     title: '刪除導覽主分類',
@@ -711,5 +741,30 @@ const handleDeleteBanner = async (banner) => {
   marketingStore.deleteBanner(banner.id)
   adminStore.addAuditLog('刪除首頁輪播', `刪除輪播 ID #${banner.id}`)
   showToast('已刪除該首頁輪播圖。', 'success', '已刪除輪播')
+}
+
+// ==================== 3. 首頁版面區塊開關狀態 ====================
+const isSavingSections = ref(false)
+
+const toggleHomeSection = async (sec, nextVisible) => {
+  const prevSections = marketingStore.homeSections.map(item => ({ ...item }))
+  const updatedSections = marketingStore.homeSections.map(item =>
+    item.id === sec.id ? { ...item, visible: nextVisible } : { ...item }
+  )
+  marketingStore.homeSections = updatedSections
+  isSavingSections.value = true
+  try {
+    const res = await marketingStore.updateHomeSections(updatedSections)
+    if (!res?.success) {
+      throw new Error(res?.message || '儲存失敗')
+    }
+    adminStore.addAuditLog('更新首頁版面區塊開關', `${sec.name}：${nextVisible ? '顯示' : '隱藏'}`)
+    showToast(`【${sec.name}】已切換為「${nextVisible ? '顯示中' : '已隱藏'}」並同步前台。`, 'success', '版面設定已更新')
+  } catch (err) {
+    marketingStore.homeSections = prevSections
+    showToast(err.message || '更新首頁版面設定失敗，請稍後再試。', 'danger', '儲存失敗')
+  } finally {
+    isSavingSections.value = false
+  }
 }
 </script>

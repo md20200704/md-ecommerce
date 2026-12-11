@@ -126,6 +126,30 @@ export async function writeAuditLog(_executor, { actor = '系統', role = 'SYSTE
   }
 }
 
+export const DEFAULT_HOME_SECTIONS = [
+  { id: 'hero-banner', name: '首頁主輪播圖文 (Hero Banner)', visible: true },
+  { id: 'featured-recommendation', name: '熱門排行與當季新品專區 (Hot & Seasonal New)', visible: true }
+]
+
+export function normalizeHomeSections(raw) {
+  const inputMap = new Map()
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (item && typeof item === 'object' && item.id) {
+        inputMap.set(String(item.id), item)
+      }
+    }
+  }
+  return DEFAULT_HOME_SECTIONS.map((def) => {
+    const matched = inputMap.get(def.id)
+    return {
+      id: def.id,
+      name: def.name,
+      visible: matched ? matched.visible !== false : def.visible
+    }
+  })
+}
+
 export async function ensureStoreSettingsTable(executor = getPool()) {
   if (ensureCache.storeSettings) return
   await executor.query(`
@@ -135,12 +159,17 @@ export async function ensureStoreSettingsTable(executor = getPool()) {
       free_shipping_threshold INTEGER NOT NULL DEFAULT 1500,
       points_max_discount_percent INTEGER NOT NULL DEFAULT 50,
       points_eligible_categories JSONB DEFAULT NULL,
+      home_sections JSONB DEFAULT NULL,
       updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
     )
   `)
   await executor.query(`
-    INSERT INTO store_settings (id, free_shipping_enabled, free_shipping_threshold, points_max_discount_percent, points_eligible_categories)
-    VALUES (1, TRUE, 1500, 50, NULL)
+    ALTER TABLE store_settings
+    ADD COLUMN IF NOT EXISTS home_sections JSONB DEFAULT NULL
+  `)
+  await executor.query(`
+    INSERT INTO store_settings (id, free_shipping_enabled, free_shipping_threshold, points_max_discount_percent, points_eligible_categories, home_sections)
+    VALUES (1, TRUE, 1500, 50, NULL, NULL)
     ON CONFLICT (id) DO NOTHING
   `)
   ensureCache.storeSettings = true
@@ -156,7 +185,8 @@ export async function getStoreSettings(executor = getPool()) {
     pointsMaxDiscountPercent: Number(row.points_max_discount_percent ?? 50),
     pointsEligibleCategories: Array.isArray(row.points_eligible_categories)
       ? row.points_eligible_categories
-      : null
+      : null,
+    homeSections: normalizeHomeSections(row.home_sections)
   }
 }
 
@@ -235,26 +265,36 @@ export async function syncAndGetUserPointsSummary(executor, userId, fallbackUser
   if (!userId) {
     return { activePoints: 0, expiringPointsInMonth: 0, nearestExpiryDate: '' }
   }
-  await ensurePointTransactionsTable(executor)
 
   const legacyPts = Math.max(0, Math.floor(Number(fallbackUserPoints || 0)))
+  const summarySql = `
+    WITH expired AS (
+      UPDATE point_transactions
+      SET remaining_points = 0
+      WHERE user_id = $1 AND remaining_points > 0 AND expires_at <= NOW()
+      RETURNING id
+    )
+    SELECT
+      COUNT(*)::int AS total_cnt,
+      COALESCE(SUM(remaining_points) FILTER (WHERE remaining_points > 0 AND expires_at > NOW()), 0)::int AS active_points,
+      COALESCE(SUM(remaining_points) FILTER (WHERE remaining_points > 0 AND expires_at > NOW() AND expires_at <= NOW() + INTERVAL '1 month'), 0)::int AS expiring_soon_points,
+      MIN(expires_at) FILTER (WHERE remaining_points > 0 AND expires_at > NOW() AND expires_at <= NOW() + INTERVAL '1 month') AS nearest_expiry_at
+    FROM point_transactions
+    WHERE user_id = $1`
 
-  const sumRes = await executor.query(
-    `WITH expired AS (
-       UPDATE point_transactions
-       SET remaining_points = 0
-       WHERE user_id = $1 AND remaining_points > 0 AND expires_at <= NOW()
-       RETURNING id
-     )
-     SELECT
-       COUNT(*)::int AS total_cnt,
-       COALESCE(SUM(remaining_points) FILTER (WHERE remaining_points > 0 AND expires_at > NOW()), 0)::int AS active_points,
-       COALESCE(SUM(remaining_points) FILTER (WHERE remaining_points > 0 AND expires_at > NOW() AND expires_at <= NOW() + INTERVAL '1 month'), 0)::int AS expiring_soon_points,
-       MIN(expires_at) FILTER (WHERE remaining_points > 0 AND expires_at > NOW() AND expires_at <= NOW() + INTERVAL '1 month') AS nearest_expiry_at
-     FROM point_transactions
-     WHERE user_id = $1`,
-    [userId]
-  )
+  let sumRes
+  try {
+    sumRes = await executor.query(summarySql, [userId])
+  } catch (err) {
+    if (err?.code === '42P01') {
+      await ensurePointTransactionsTable(executor)
+      sumRes = await executor.query(summarySql, [userId])
+    } else {
+      throw err
+    }
+  }
+
+  ensureCache.pointTx = true
 
   const row = sumRes.rows[0] || {}
   if (Number(row.total_cnt || 0) === 0 && legacyPts > 0) {

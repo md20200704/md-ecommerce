@@ -21,17 +21,143 @@ export default async function handler(req, res) {
     const authUser = verifyAuth(req)
     const {
       orderId: clientOrderId,
+      retryOrderId,
+      returnTo,
       amount: clientAmount,
       packages: clientPackages,
       originUrl,
       orderDraft
-    } = req.body
+    } = req.body || {}
 
     let finalOrderId = clientOrderId || 'MD-' + Date.now()
+    let linePayOrderId = finalOrderId
     let finalAmount = Math.round(Number(clientAmount || 0))
     let packages = clientPackages
 
-    if (orderDraft && Array.isArray(orderDraft.items) && orderDraft.items.length > 0) {
+    if (retryOrderId) {
+      if (!authUser?.id) {
+        return res.status(401).json({ success: false, message: '請先登入會員後再重新發起付款' })
+      }
+
+      const retryResult = await withTransaction(async (client) => {
+        const uRes = await client.query(`SELECT risk_status, points FROM users WHERE id = $1`, [authUser.id])
+        const userRow = uRes.rows[0]
+        if (['BLOCK_ORDER', 'BANNED'].includes(userRow?.risk_status)) {
+          throw new Error('帳號受風控管制，無法發起付款')
+        }
+        const userPoints = Math.max(0, Number(userRow?.points || 0))
+
+        const ordRes = await client.query(
+          `SELECT * FROM orders WHERE order_id = $1 LIMIT 1 FOR UPDATE`,
+          [String(retryOrderId).trim()]
+        )
+        const ord = ordRes.rows[0]
+        if (!ord) {
+          throw new Error('找不到此訂單')
+        }
+        if (ord.user_id && Number(ord.user_id) !== Number(authUser.id)) {
+          throw new Error('無權限操作此訂單')
+        }
+        if (!ord.user_id && ord.email && authUser.email && ord.email !== authUser.email) {
+          throw new Error('無權限操作此訂單')
+        }
+        if (ord.status !== '待付款' || String(ord.payment_status || '').toUpperCase() === 'PAID') {
+          throw new Error(`此訂單目前狀態為「${ord.status}」，無法重新發起付款`)
+        }
+
+        const itemsRes = await client.query(`SELECT * FROM order_items WHERE order_id = $1`, [ord.order_id])
+        if (itemsRes.rows.length === 0) {
+          throw new Error('此訂單缺少商品明細，無法發起付款')
+        }
+
+        let itemsSubtotal = 0
+        const lineProducts = []
+        for (const item of itemsRes.rows) {
+          const qty = Math.max(1, Number(item.quantity || 1))
+          const unitPrice = Math.round(Number(item.price || 0))
+          itemsSubtotal += unitPrice * qty
+
+          let sku = null
+          if (item.sku_id) {
+            const skuRes = await client.query(
+              `SELECT sku_id, stock FROM product_skus WHERE sku_id = $1 LIMIT 1`,
+              [item.sku_id]
+            )
+            sku = skuRes.rows[0]
+          } else if (item.product_id) {
+            const skuRes = await client.query(
+              `SELECT sku_id, stock FROM product_skus WHERE product_id = $1 AND color = $2 AND size = $3 LIMIT 1`,
+              [item.product_id, item.color, item.size]
+            )
+            sku = skuRes.rows[0]
+          }
+          if (sku && Number(sku.stock) < qty) {
+            throw new Error(`商品【${item.name} (${item.color}/${item.size})】庫存不足，無法重新付款`)
+          }
+
+          lineProducts.push({
+            id: String(item.product_id || item.id),
+            name: `${item.name} (${item.color}/${item.size})`,
+            quantity: qty,
+            price: unitPrice
+          })
+        }
+
+        if (ord.user_coupon_id) {
+          const cpnRes = await client.query(
+            `SELECT *,
+                    (expiry_date IS NOT NULL AND expiry_date < (NOW() AT TIME ZONE 'Asia/Taipei')::date) AS is_expired
+             FROM user_coupons
+             WHERE instance_id = $1 AND user_id = $2
+             LIMIT 1
+             FOR UPDATE`,
+            [ord.user_coupon_id, authUser.id]
+          )
+          const cpn = cpnRes.rows[0]
+          if (!cpn || cpn.is_used) {
+            throw new Error('此訂單綁定的優惠券已使用或無效，無法重新付款')
+          }
+          if (cpn.is_expired) {
+            throw new Error(`優惠券【${cpn.title}】已過期，請重新下單`)
+          }
+          const usedBeforeRes = await client.query(
+            `SELECT instance_id FROM user_coupons WHERE user_id = $1 AND code = $2 AND is_used = TRUE LIMIT 1`,
+            [authUser.id, cpn.code]
+          )
+          if (usedBeforeRes.rows.length > 0) {
+            throw new Error(`優惠券【${cpn.title}】每個帳號限使用一次，您已使用過此優惠券`)
+          }
+        }
+
+        const pointsUsed = Math.max(0, Number(ord.points_used || 0))
+        if (pointsUsed > 0 && userPoints < pointsUsed) {
+          throw new Error(`您的紅利點數餘額不足（需 ${pointsUsed} 點），無法重新付款`)
+        }
+
+        const shippingFee = Math.max(0, Math.round(Number(ord.shipping_fee || 0)))
+        const totalAmount = Math.max(0, Math.round(Number(ord.total_amount || 0)))
+        if (shippingFee > 0) {
+          lineProducts.push({ id: 'SHIPPING', name: '物流運費', quantity: 1, price: shippingFee })
+        }
+
+        const effectiveDiscount = Math.max(0, itemsSubtotal + shippingFee - totalAmount)
+        if (effectiveDiscount > 0) {
+          lineProducts.push({ id: 'DISCOUNT', name: '優惠券與點數折抵', quantity: 1, price: -effectiveDiscount })
+        }
+
+        return {
+          finalOrderId: ord.order_id,
+          linePayOrderId: `${ord.order_id}-R${Date.now().toString().slice(-6)}`,
+          totalAmount,
+          packages: [{ id: 'PKG-' + ord.order_id, amount: totalAmount, name: 'M&D SELECT 選品訂單', products: lineProducts }]
+        }
+      })
+
+      finalOrderId = retryResult.finalOrderId
+      linePayOrderId = retryResult.linePayOrderId
+      finalAmount = retryResult.totalAmount
+      packages = retryResult.packages
+    } else if (orderDraft && Array.isArray(orderDraft.items) && orderDraft.items.length > 0) {
       const dbResult = await withTransaction(async (client) => {
         let userPoints = 0
         if (authUser?.id) {
@@ -86,10 +212,59 @@ export default async function handler(req, res) {
           })
         }
 
-        const couponDiscount = Math.max(0, Math.round(Number(orderDraft.couponDiscount || 0)))
+        let couponDiscount = 0
+        let verifiedCouponInstanceId = null
+        if (orderDraft.appliedCouponInstanceId) {
+          if (!authUser?.id) {
+            throw new Error('請先登入會員後再使用優惠券')
+          }
+          const cpnRes = await client.query(
+            `SELECT *,
+                    (expiry_date IS NOT NULL AND expiry_date < (NOW() AT TIME ZONE 'Asia/Taipei')::date) AS is_expired
+             FROM user_coupons
+             WHERE instance_id = $1 AND user_id = $2
+             LIMIT 1
+             FOR UPDATE`,
+            [orderDraft.appliedCouponInstanceId, authUser.id]
+          )
+          const cpn = cpnRes.rows[0]
+          if (!cpn) {
+            throw new Error('找不到選擇的優惠券或優惠券不屬於您的帳號')
+          }
+          if (cpn.is_used) {
+            throw new Error(`優惠券【${cpn.title}】已使用過，無法重複使用`)
+          }
+          if (cpn.is_expired) {
+            throw new Error(`優惠券【${cpn.title}】已過期`)
+          }
+          const usedBeforeRes = await client.query(
+            `SELECT instance_id
+             FROM user_coupons
+             WHERE user_id = $1
+               AND code = $2
+               AND is_used = TRUE
+             LIMIT 1`,
+            [authUser.id, cpn.code]
+          )
+          if (usedBeforeRes.rows.length > 0) {
+            throw new Error(`優惠券【${cpn.title}】每個帳號限使用一次，您已使用過此優惠券！`)
+          }
+          if (subtotal < Number(cpn.min_spend || 0)) {
+            throw new Error(`未達優惠券【${cpn.title}】最低消費門檻 NT$ ${Number(cpn.min_spend || 0).toLocaleString()}`)
+          }
+          if (cpn.type === 'FIXED') {
+            couponDiscount = Math.min(subtotal, Math.round(Number(cpn.value || 0)))
+          } else if (cpn.type === 'PERCENT') {
+            const rawDiscount = Math.round(subtotal * (1 - Number(cpn.value || 1)))
+            const maxDisc = Number(cpn.max_discount || 0)
+            couponDiscount = maxDisc > 0 ? Math.min(rawDiscount, maxDisc) : rawDiscount
+          }
+          couponDiscount = Math.max(0, couponDiscount)
+          verifiedCouponInstanceId = cpn.instance_id
+        }
         const subtotalAfterCoupon = Math.max(0, subtotal - couponDiscount)
 
-        // 依後台設定計算可折抵紅利上限（含商品類別複選與折抵 % 數）
+        // 依後台設定計算可折抵紅利上限（含商品類別複選與折抵 % 數），100 點折 NT$ 10
         const eligibleSet = Array.isArray(storeSettings.pointsEligibleCategories)
           ? new Set(storeSettings.pointsEligibleCategories)
           : null
@@ -99,14 +274,17 @@ export default async function handler(req, res) {
           }
           return sum
         }, 0)
-        const categoryPointsCap = Math.floor(eligibleSubtotal * (storeSettings.pointsMaxDiscountPercent / 100))
-        const requestedPoints = Math.max(0, Math.round(Number(orderDraft.pointsUsed || 0)))
-        const pointsUsed = Math.min(requestedPoints, userPoints, subtotalAfterCoupon, categoryPointsCap)
+        const categoryCapTwd = Math.floor(eligibleSubtotal * (storeSettings.pointsMaxDiscountPercent / 100))
+        const maxDiscountTwd = Math.min(subtotalAfterCoupon, categoryCapTwd)
+        const maxUsablePoints = Math.min(Math.floor(userPoints / 100) * 100, Math.floor(maxDiscountTwd / 10) * 100)
+        const requestedPoints = Math.max(0, Math.floor(Number(orderDraft.pointsUsed || 0) / 100) * 100)
+        const pointsUsed = Math.min(requestedPoints, maxUsablePoints)
+        const pointsDiscountTwd = Math.floor(pointsUsed / 10)
 
         // 依後台免運門檻設定計算運費
         const isFreeShipping = storeSettings.freeShippingEnabled && subtotal >= storeSettings.freeShippingThreshold
         const shippingFee = isFreeShipping ? 0 : (isCvs ? 60 : 100)
-        const totalAmount = Math.max(0, subtotal - couponDiscount - pointsUsed) + shippingFee
+        const totalAmount = Math.max(0, subtotal - couponDiscount - pointsDiscountTwd) + shippingFee
 
         const formattedAddress = isCvs
           ? `[7-11] ${String(orderDraft.storeName).trim()} (${String(orderDraft.storeId).trim()})${orderDraft.storeAddress ? ` - ${String(orderDraft.storeAddress).trim()}` : ''}`
@@ -128,7 +306,7 @@ export default async function handler(req, res) {
             orderDraft.phone,
             orderDraft.email,
             subtotal,
-            orderDraft.appliedCouponInstanceId || null,
+            verifiedCouponInstanceId,
             couponDiscount,
             pointsUsed,
             shippingFee,
@@ -159,8 +337,8 @@ export default async function handler(req, res) {
         if (shippingFee > 0) {
           lineProducts.push({ id: 'SHIPPING', name: '物流運費', quantity: 1, price: shippingFee })
         }
-        if (couponDiscount + pointsUsed > 0) {
-          lineProducts.push({ id: 'DISCOUNT', name: '優惠券與點數折抵', quantity: 1, price: -(couponDiscount + pointsUsed) })
+        if (couponDiscount + pointsDiscountTwd > 0) {
+          lineProducts.push({ id: 'DISCOUNT', name: '優惠券與點數折抵', quantity: 1, price: -(couponDiscount + pointsDiscountTwd) })
         }
 
         return {
@@ -173,16 +351,20 @@ export default async function handler(req, res) {
       packages = dbResult.packages
     }
 
+    const cancelUrl = returnTo === 'profile'
+      ? `${originUrl}/profile?canceled=1`
+      : `${originUrl}/checkout?canceled=1`
+
     const uri = '/v3/payments/request'
     const nonce = crypto.randomUUID()
     const requestBody = {
       amount: finalAmount,
       currency: 'TWD',
-      orderId: finalOrderId,
+      orderId: linePayOrderId,
       packages,
       redirectUrls: {
         confirmUrl: `${originUrl}/order-success?orderId=${encodeURIComponent(finalOrderId)}&amount=${finalAmount}`,
-        cancelUrl: `${originUrl}/checkout?canceled=1`
+        cancelUrl
       }
     }
 
@@ -206,7 +388,7 @@ export default async function handler(req, res) {
     const data = await lineRes.json()
 
     if (data.returnCode === '0000' && data.info?.paymentUrl?.web) {
-      if (orderDraft) {
+      if (orderDraft || retryOrderId) {
         await withTransaction(async (client) => {
           await client.query(
             `INSERT INTO payment_transactions (order_id, provider, transaction_id, amount, status, return_code, return_message, raw_response)

@@ -159,7 +159,7 @@ const isSubmitting = ref(false)
 const orderPaidAmount = computed(() => {
   if (!props.order) return 0
   const sub = Number(props.order.subtotal || 0)
-  const disc = Number(props.order.couponDiscount || 0) + Number(props.order.pointsUsed || 0)
+  const disc = Number(props.order.couponDiscount || 0) + Math.floor(Number(props.order.pointsUsed || 0) / 10)
   const ship = Number(props.order.shippingFee || (props.order.shippingMethod === 'CVS' ? 60 : 100))
   return Number(props.order.totalAmount || props.order.amount || Math.max(0, sub - disc) + ship)
 })
