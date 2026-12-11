@@ -26,7 +26,7 @@
         <div style="font-size: 11px;">公司名稱 : M & D</div>
         <div style="font-size: 11px;">公司地址 : 找址中</div>
         <div style="font-size: 11px;">客服信箱 : md20200704@gmail.com</div>
-        <div style="font-size: 11px;">KOREAN MINIMALIST ARCHIVE · ALL RIGHTS RESERVED.</div>
+        <!-- <div style="font-size: 11px;">KOREAN MINIMALIST ARCHIVE · ALL RIGHTS RESERVED.</div> -->
       </div>
     </footer>
 
