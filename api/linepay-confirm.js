@@ -149,10 +149,6 @@ export default async function handler(req, res) {
           )
         }
 
-        if (ord.user_id) {
-          await client.query(`DELETE FROM cart_items WHERE user_id = $1 AND selected = TRUE`, [ord.user_id])
-        }
-
         await writeAuditLog(client, {
           actor: 'LINE Pay 金流系統',
           role: 'SYSTEM',

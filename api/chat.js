@@ -1,5 +1,16 @@
 import { query, withTransaction, verifyAuth } from './_lib/db.js'
 
+let chatIndexEnsured = false
+async function ensureChatIndexes() {
+  if (chatIndexEnsured) return
+  try {
+    await query(`CREATE INDEX IF NOT EXISTS idx_chat_messages_thread_created ON chat_messages (thread_user_id, created_at DESC)`)
+    chatIndexEnsured = true
+  } catch {
+    // 忽略索引建立權限或競態錯誤
+  }
+}
+
 function getAllowedOrigins(req) {
   const allowed = new Set([
     'http://localhost:5173',
@@ -45,6 +56,7 @@ function handleCors(req, res) {
 
 export default async function handler(req, res) {
   if (handleCors(req, res)) return
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
 
   try {
     const authUser = verifyAuth(req)
@@ -57,19 +69,37 @@ export default async function handler(req, res) {
 
     // GET：取得對話列表與訊息明細（非管理員嚴格限縮為自己的 user_id）
     if (req.method === 'GET') {
+      await ensureChatIndexes()
       const requestedUserId = req.query?.userId
       const targetUserId = isAdmin && requestedUserId ? requestedUserId : authUser.id
 
       const threadsRes = isAdmin && !requestedUserId
-        ? await query(`SELECT * FROM chat_threads ORDER BY updated_at DESC`)
-        : await query(`SELECT * FROM chat_threads WHERE user_id = $1`, [targetUserId])
+        ? await query(
+            `SELECT user_id, user_name, user_email, last_message, last_time, unread_count, status
+             FROM chat_threads
+             ORDER BY updated_at DESC`
+          )
+        : await query(
+            `SELECT user_id, user_name, user_email, last_message, last_time, unread_count, status
+             FROM chat_threads
+             WHERE user_id = $1`,
+            [targetUserId]
+          )
 
       const userIds = threadsRes.rows.map(t => t.user_id)
       let msgMap = {}
 
       if (userIds.length > 0) {
         const msgsRes = await query(
-          `SELECT * FROM chat_messages WHERE thread_user_id = ANY($1::varchar[]) ORDER BY created_at ASC`,
+          `SELECT id, thread_user_id, sender, text, image, time_label
+           FROM (
+             SELECT id, thread_user_id, sender, text, image, time_label, created_at,
+                    ROW_NUMBER() OVER (PARTITION BY thread_user_id ORDER BY created_at DESC, id DESC) AS rn
+             FROM chat_messages
+             WHERE thread_user_id = ANY($1::varchar[])
+           ) sub
+           WHERE rn <= 100
+           ORDER BY created_at ASC, id ASC`,
           [userIds]
         )
         for (const m of msgsRes.rows) {
@@ -88,7 +118,6 @@ export default async function handler(req, res) {
         userId: t.user_id,
         userName: t.user_name,
         userEmail: t.user_email,
-        avatar: t.avatar,
         lastMessage: t.last_message || '',
         lastTime: t.last_time || '',
         unreadCount: Number(t.unread_count || 0),
@@ -120,14 +149,13 @@ export default async function handler(req, res) {
 
       const result = await withTransaction(async (client) => {
         const uRes = await client.query(
-          `SELECT id, name, email, avatar FROM users WHERE id = $1 LIMIT 1`,
+          `SELECT id, name, email FROM users WHERE id = $1 LIMIT 1`,
           [targetUserId]
         )
         const u = uRes.rows[0] || {
           id: targetUserId,
           name: authUser.name || '會員',
-          email: authUser.email || '',
-          avatar: null
+          email: authUser.email || ''
         }
 
         const initialUnread = normalizedSender === 'user' ? 1 : 0
@@ -162,7 +190,7 @@ export default async function handler(req, res) {
             targetUserId,
             u.name,
             u.email,
-            u.avatar,
+            null,
             summary,
             timeLabel,
             initialUnread,

@@ -247,7 +247,7 @@
           <label class="form-label text-secondary mb-1" style="font-size: 11px;">配送方式篩選</label>
           <select v-model="tempShippingFilter" class="form-select form-select-sm rounded-pill font-monospace py-2">
             <option value="ALL">全部配送方式</option>
-            <option value="CVS">7-11 超商純取貨</option>
+            <option value="CVS">超商純取貨 (7-11 / 全家)</option>
             <option value="HOME">黑貓宅配到府</option>
           </select>
         </div>
@@ -441,7 +441,7 @@
                   </span>
                 </span>
                 <span class="font-monospace text-secondary">
-                  配送：<strong class="text-dark">{{ (ord.shippingMethod || ord.shippingType) === 'CVS' ? '7-11 超商純取貨' : '黑貓宅配' }}</strong>
+                  配送：<strong class="text-dark">{{ (ord.shippingMethod || ord.shippingType) === 'CVS' ? `${ord.logisticsSubType || '7-11'} 超商純取貨` : '黑貓宅配' }}</strong>
                 </span>
                 <span class="font-monospace text-secondary">
                   寄件編號：<strong class="text-dark">{{ ord.trackingNumber || ord.trackingCode || '尚未填寫' }}</strong>
@@ -582,7 +582,7 @@
               <div class="text-muted font-monospace" style="font-size: 12px;">
                 <div>收件資訊：{{ ord.recipientName }} · {{ ord.shippingAddress || '7-11 門市取貨' }}</div>
                 <div v-if="ord.storeId || ord.storeName" class="text-dark mt-1">
-                  指定門市：7-11 {{ ord.storeName }}（店號：{{ ord.storeId }}）
+                  指定門市：{{ ord.logisticsSubType || '7-11' }} {{ ord.storeName }}（店號：{{ ord.storeId }}）
                 </div>
                 <div v-if="ord.cancelReason" class="text-danger mt-1">
                   取消原因：{{ ord.cancelReason }}
@@ -754,12 +754,12 @@
                 訂單編號：#{{ shipModalState.order?.orderId || shipModalState.order?.id }}
               </div>
               <div v-if="shipModalState.order?.storeName" class="text-secondary" style="font-size: 11.5px;">
-                取貨門市：7-11 {{ shipModalState.order.storeName }}（{{ shipModalState.order.storeId }}）
+                取貨門市：{{ shipModalState.order.logisticsSubType || '7-11' }} {{ shipModalState.order.storeName }}（{{ shipModalState.order.storeId }}）
               </div>
             </div>
 
             <div class="mb-3">
-              <label class="form-label text-dark fw-semibold small mb-1">7-11 寄件編號 / 物流單號 *</label>
+              <label class="form-label text-dark fw-semibold small mb-1">{{ (shipModalState.order?.shippingMethod || shipModalState.order?.shippingType) === 'CVS' ? `${shipModalState.order?.logisticsSubType || '7-11'} 寄件編號 / 物流單號 *` : '物流單號 *' }}</label>
               <input
                 v-model="shipModalState.trackingNumber"
                 type="text"

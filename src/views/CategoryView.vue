@@ -357,6 +357,20 @@ watch(
   padding-bottom: env(safe-area-inset-bottom, 12px);
 }
 
+@media (min-width: 768px) {
+  .sheet-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+
+  .sheet-panel {
+    max-height: 80vh;
+    border-radius: 20px;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.18);
+    padding-bottom: 0;
+  }
+}
+
 /* 頂部標題列：左右留白 24px，不貼邊框 */
 .sheet-header {
   flex-shrink: 0;

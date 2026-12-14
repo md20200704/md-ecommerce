@@ -32,8 +32,6 @@
               @click="selectThread(thread.userId)"
             >
               <div class="cs-thread-inner">
-                <img :src="thread.avatar" class="cs-avatar rounded-circle object-fit-cover" />
-
                 <div class="cs-thread-content">
                   <div class="cs-thread-top-row">
                     <span class="cs-thread-name" :title="thread.userName">
@@ -72,13 +70,12 @@
         <div class="col-12 col-md-8 col-xl-6 d-flex flex-column h-100 bg-white" style="min-width: 0;">
           <div class="cs-main-header d-flex align-items-center justify-content-between bg-white flex-wrap gap-2">
             <div class="d-flex align-items-center gap-3" style="min-width: 0;">
-              <img :src="chatStore.activeThread.avatar" class="cs-avatar-sm rounded-circle object-fit-cover flex-shrink-0" />
               <div style="min-width: 0;">
                 <div class="fw-bold text-dark text-truncate mb-1" style="font-size: 14.5px; line-height: 1.2;">
-                  {{ chatStore.activeThread.userName }}
+                  {{ chatStore.activeThread.userName || '尚未選擇對話' }}
                 </div>
                 <div class="text-muted font-monospace text-truncate" style="font-size: 11.5px; line-height: 1.2;">
-                  {{ chatStore.activeThread.userEmail }}
+                  {{ chatStore.activeThread.userEmail || '—' }}
                 </div>
               </div>
             </div>
@@ -103,71 +100,58 @@
               class="d-flex flex-column"
               :class="msg.sender === 'admin' ? 'align-items-end' : 'align-items-start'"
             >
-              <div class="d-flex align-items-center gap-2 mb-1 px-1">
-                <span class="text-muted font-monospace" style="font-size: 10.5px;">
-                  {{ msg.sender === 'admin' ? '商家客服回覆' : chatStore.activeThread.userName }}
-                </span>
-                <span class="text-muted font-monospace" style="font-size: 10px;">· {{ msg.time }}</span>
+              <div class="cs-msg-meta font-monospace mb-1">
+                {{ msg.sender === 'admin' ? '客服專員' : chatStore.activeThread.userName }} · {{ msg.time }}
               </div>
               <div
-                class="cs-admin-bubble font-monospace"
+                class="cs-msg-bubble"
                 :class="msg.sender === 'admin' ? 'is-admin' : 'is-customer'"
               >
-                <div v-if="msg.image" class="cs-admin-image-wrap" :class="{ 'mb-2': msg.text }">
+                <div v-if="msg.image" class="mb-2">
                   <img
                     :src="msg.image"
-                    alt="客服對話圖片"
-                    class="cs-admin-image"
+                    class="cs-msg-image"
+                    alt="attached-image"
                     @click="previewLightboxImage = msg.image"
                   />
                 </div>
-                <div v-if="msg.text">{{ msg.text }}</div>
+                <div v-if="msg.text" style="white-space: pre-wrap;">{{ msg.text }}</div>
               </div>
             </div>
           </div>
 
           <div class="cs-main-footer bg-white">
-            <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-              <span class="text-muted font-monospace me-1" style="font-size: 11px;">快捷回覆：</span>
+            <div v-if="pendingImage" class="mb-2 d-flex align-items-center gap-3 p-2 bg-light rounded-3 border">
+              <img :src="pendingImage" class="rounded-2 object-fit-cover" style="width: 48px; height: 48px;" />
+              <span class="small font-monospace text-muted flex-grow-1">準備發送的商品實拍 / 說明圖片</span>
+              <button type="button" class="btn-close" style="font-size: 11px;" @click="clearPendingImage"></button>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2 mb-3">
               <button
                 type="button"
                 class="cs-quick-reply-btn font-monospace"
-                @click="inputText = '您好，請問還有其他關於尺寸或商品的疑問嗎？'"
+                @click="inputText = '您好，這邊立即為您查詢訂單最新處理進度，請稍候。'"
               >
-                + 尺寸詢問回覆
+                + 查詢訂單進度
               </button>
               <button
                 type="button"
                 class="cs-quick-reply-btn font-monospace"
-                @click="inputText = '訂單已幫您安排優先出貨，預計明日寄出！'"
+                @click="inputText = '此款版型正常，建議您可依照平常穿著尺碼選擇即可唷！'"
               >
-                + 出貨進度回覆
+                + 尺碼建議回覆
               </button>
               <button
                 type="button"
                 class="cs-quick-reply-btn font-monospace"
-                @click="inputText = '感謝您的支持！若收到商品滿意，歡迎給予我們五星好評鼓勵喔 ✨'"
+                @click="inputText = '商品皆已於 24 小時內完成品檢並安排出貨，感謝您的耐心等候。'"
               >
-                + 感謝購買回覆
+                + 出貨說明安撫
               </button>
             </div>
 
-            <div v-if="pendingImage" class="cs-pending-preview mb-3 d-flex align-items-center justify-content-between">
-              <div class="d-flex align-items-center gap-2">
-                <img :src="pendingImage" class="cs-pending-thumb rounded-2 object-fit-cover" />
-                <span class="text-secondary font-monospace" style="font-size: 11.5px;">已選取圖片準備發送</span>
-              </div>
-              <button
-                type="button"
-                class="btn btn-sm btn-link text-danger text-decoration-none font-monospace p-0"
-                style="font-size: 11.5px;"
-                @click="clearPendingImage"
-              >
-                ✕ 移除圖片
-              </button>
-            </div>
-
-            <form @submit.prevent="handleAdminSend" class="d-flex align-items-center gap-2">
+            <form class="d-flex align-items-center gap-2" @submit.prevent="handleAdminSend">
               <input
                 ref="adminFileInputRef"
                 type="file"
@@ -177,18 +161,20 @@
               />
               <button
                 type="button"
-                class="cs-upload-btn flex-shrink-0"
-                title="傳送圖片給客戶"
+                class="btn cs-upload-btn flex-shrink-0"
+                title="傳送實拍圖片"
                 @click="triggerAdminFileSelect"
               >
-                📷
+                <svg xmlns="[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)" width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
               </button>
-
               <input
                 v-model="inputText"
                 type="text"
-                class="form-control cs-reply-input rounded-pill"
-                placeholder="輸入回覆給客戶的訊息或傳送圖片..."
+                class="form-control rounded-pill cs-reply-input font-monospace"
+                placeholder="輸入回覆給顧客的訊息..."
+                :disabled="!chatStore.activeThread.userId"
               />
               <button
                 type="submit"
@@ -202,7 +188,7 @@
         </div>
 
         <!-- 右側：客戶畫布與歷史訂單摘要 -->
-        <div class="d-none d-xl-flex col-xl-3 cs-profile-col flex-column h-100 bg-white font-sans">
+        <div class="d-none d-xl-flex col-xl-3 cs-profile-col flex-column h-100 bg-white font-sans overflow-auto">
           <div class="fw-bold text-dark pb-3 mb-3 border-bottom" style="font-size: 14px; border-color: #ede8e1 !important;">
             客戶檔案與歷史訂單
           </div>
@@ -210,31 +196,100 @@
           <div class="d-flex flex-column gap-3 font-monospace">
             <div class="cs-info-card">
               <span class="text-muted d-block mb-1" style="font-size: 11px;">會員姓名</span>
-              <strong class="text-dark" style="font-size: 13.5px;">{{ chatStore.activeThread.userName }}</strong>
+              <strong class="text-dark" style="font-size: 13.5px;">
+                {{ activeCustomer?.name || chatStore.activeThread.userName || '—' }}
+              </strong>
             </div>
 
             <div class="cs-info-card">
               <span class="text-muted d-block mb-1" style="font-size: 11px;">電子信箱</span>
-              <strong class="text-dark text-break" style="font-size: 12.5px;">{{ chatStore.activeThread.userEmail }}</strong>
+              <strong class="text-dark text-break" style="font-size: 12.5px;">
+                {{ activeCustomer?.email || chatStore.activeThread.userEmail || '—' }}
+              </strong>
             </div>
 
             <div class="cs-info-card">
-              <span class="text-muted d-block mb-1" style="font-size: 11px;">會員等級與標籤</span>
-              <div class="d-flex flex-wrap gap-2 mt-1">
-                <span class="badge rounded-pill bg-dark text-white px-2 py-1" style="font-size: 10.5px;">VIP 金卡會員</span>
-                <span class="badge rounded-pill bg-light text-secondary border px-2 py-1" style="font-size: 10.5px;">極簡韓系偏好</span>
+              <span class="text-muted d-block mb-1" style="font-size: 11px;">VIP 階級與風控管制狀態</span>
+              <div v-if="chatStore.activeThread.userId" class="d-flex flex-column gap-2 mt-1">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                  <span
+                    v-if="activeCustomer"
+                    class="badge rounded-pill px-2 py-1 fw-bold"
+                    :style="vipBadgeStyle"
+                  >
+                    {{ activeVipTier.name }}
+                  </span>
+                  <span
+                    v-else
+                    class="badge rounded-pill bg-secondary text-white px-2 py-1 fw-bold"
+                    style="font-size: 10.5px;"
+                  >
+                    非註冊 / 訪客
+                  </span>
+
+                  <span
+                    v-if="activeCustomer"
+                    class="badge rounded-pill px-2 py-1"
+                    :class="activeRiskInfo.className"
+                    style="font-size: 10.5px;"
+                  >
+                    {{ activeRiskInfo.label }}
+                  </span>
+                </div>
+
+                <div
+                  v-if="activeCustomer && Number(activeCustomer.abandonCount || 0) > 0"
+                  class="text-danger fw-bold"
+                  style="font-size: 11px;"
+                >
+                  ⚠ 未取 {{ activeCustomer.abandonCount }} 次
+                </div>
+
+                <div
+                  v-if="activeCustomer?.notes && String(activeCustomer.notes).trim()"
+                  class="text-muted"
+                  style="font-size: 11px; line-height: 1.4;"
+                >
+                  備註：{{ String(activeCustomer.notes).trim() }}
+                </div>
               </div>
+              <div v-else class="text-muted mt-1" style="font-size: 12px;">—</div>
+            </div>
+
+            <div class="cs-info-card">
+              <span class="text-muted d-block mb-1" style="font-size: 11px;">累積消費</span>
+              <template v-if="chatStore.activeThread.userId || chatStore.activeThread.userEmail">
+                <strong class="text-dark d-block" style="font-size: 14px;">
+                  NT$ {{ completedTotalSpent.toLocaleString() }}
+                </strong>
+                <div class="text-muted mt-1" style="font-size: 11px;">
+                  已完成 {{ completedOrderCount }} 筆
+                </div>
+              </template>
+              <div v-else class="text-muted" style="font-size: 12px;">—</div>
             </div>
 
             <div class="cs-info-card">
               <span class="text-muted d-block mb-2" style="font-size: 11px;">最近消費訂單</span>
-              <div class="p-2 bg-white rounded-3 border mb-2" style="border-color: #ede8e1 !important;">
-                <div class="fw-bold text-dark" style="font-size: 12.5px;">#MD-20261020-089</div>
-                <div class="text-secondary mt-1" style="font-size: 11.5px;">NT$ 1,480 · 已完成取貨</div>
-              </div>
-              <div class="p-2 bg-white rounded-3 border" style="border-color: #ede8e1 !important;">
-                <div class="fw-bold text-dark" style="font-size: 12.5px;">#MD-20260915-042</div>
-                <div class="text-secondary mt-1" style="font-size: 11.5px;">NT$ 2,680 · 已完成取貨</div>
+              <template v-if="customerOrders.length > 0">
+                <div
+                  v-for="(ord, idx) in customerOrders"
+                  :key="ord.orderId || ord.id"
+                  class="p-2 bg-white rounded-3 border"
+                  :class="{ 'mb-2': idx < customerOrders.length - 1 }"
+                  style="border-color: #ede8e1 !important;"
+                >
+                  <div class="fw-bold text-dark" style="font-size: 12.5px;">#{{ ord.orderId || ord.id }}</div>
+                  <div class="text-secondary mt-1" style="font-size: 11.5px;">
+                    NT$ {{ Number(ord.totalAmount ?? ord.amount ?? 0).toLocaleString() }} · {{ ord.status }}
+                  </div>
+                  <div v-if="ord.createdAt" class="text-muted mt-1" style="font-size: 10.5px;">
+                    {{ ord.createdAt }}
+                  </div>
+                </div>
+              </template>
+              <div v-else class="text-muted" style="font-size: 12px;">
+                {{ chatStore.activeThread.userId ? '尚無消費訂單紀錄' : '—' }}
               </div>
             </div>
           </div>
@@ -263,10 +318,17 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, watch, onMounted } from 'vue'
 import { useChatStore } from '../../stores/chatStore'
+import { useAuthStore } from '../../stores/authStore'
+import { useAdminStore } from '../../stores/adminStore'
+import { useMarketingStore } from '../../stores/marketingStore'
 
 const chatStore = useChatStore()
+const authStore = useAuthStore()
+const adminStore = useAdminStore()
+const marketingStore = useMarketingStore()
+
 const inputText = ref('')
 const pendingImage = ref(null)
 const previewLightboxImage = ref(null)
@@ -284,6 +346,110 @@ const filteredThreads = computed(() => {
   )
 })
 
+const activeCustomer = computed(() => {
+  const thread = chatStore.activeThread
+  if (!thread?.userId && !thread?.userEmail) return null
+  const targetId = String(thread.userId || '').trim()
+  const targetEmail = String(thread.userEmail || '').trim().toLowerCase()
+  return (authStore.memberList || []).find(m =>
+    (targetId && String(m.id || '').trim() === targetId) ||
+    (targetEmail && String(m.email || '').trim().toLowerCase() === targetEmail)
+  ) || null
+})
+
+const activeVipTier = computed(() => {
+  const tierId = activeCustomer.value?.vipTierId || 'GENERAL'
+  return marketingStore.getTierById(tierId) || { id: 'GENERAL', name: '一般會員', minSpend: 0 }
+})
+
+const vipBadgeStyle = computed(() => {
+  const isPaidTier = Number(activeVipTier.value?.minSpend || 0) > 0 ||
+    (activeVipTier.value?.id && activeVipTier.value.id !== 'GENERAL')
+  return {
+    fontSize: '10.5px',
+    backgroundColor: isPaidTier ? '#2d2621' : '#5c544e',
+    color: isPaidTier ? '#fde68a' : '#ffffff'
+  }
+})
+
+const activeRiskInfo = computed(() => {
+  const member = activeCustomer.value
+  if (!member) {
+    return {
+      label: '非註冊 / 訪客',
+      className: 'bg-light text-secondary border'
+    }
+  }
+  const status = member.riskStatus || 'NORMAL'
+  const labelMap = {
+    NORMAL: '正常',
+    WARNING: '黃燈觀察',
+    RESTRICT_COD: '限制取到付',
+    RESTRICT_PROMO: '限制優惠',
+    BLOCK_ORDER: '禁止下單',
+    BANNED: '永久黑名單'
+  }
+  const classMap = {
+    NORMAL: 'bg-success-subtle text-success border border-success-subtle',
+    WARNING: 'bg-warning-subtle text-warning-emphasis border border-warning-subtle',
+    RESTRICT_COD: 'bg-danger-subtle text-danger border border-danger-subtle',
+    RESTRICT_PROMO: 'bg-secondary-subtle text-secondary border border-secondary-subtle',
+    BLOCK_ORDER: 'bg-danger text-white',
+    BANNED: 'bg-dark text-white'
+  }
+  return {
+    label: labelMap[status] || status,
+    className: classMap[status] || 'bg-light text-dark border'
+  }
+})
+
+const allCustomerOrders = computed(() => {
+  const thread = chatStore.activeThread
+  if (!thread?.userId && !thread?.userEmail && !thread?.userName) return []
+
+  const targetUserId = String(activeCustomer.value?.id || thread.userId || '').trim()
+  const targetEmails = new Set(
+    [thread.userEmail, activeCustomer.value?.email]
+      .map(e => String(e || '').trim().toLowerCase())
+      .filter(Boolean)
+  )
+  const targetPhone = String(activeCustomer.value?.phone || '').trim()
+  const targetNames = new Set(
+    [activeCustomer.value?.name, thread.userName]
+      .map(n => String(n || '').trim())
+      .filter(n => n && n !== '會員' && n !== '線上客服')
+  )
+
+  return (adminStore.orders || []).filter(o => {
+    const orderUserId = String(o.userId || '').trim()
+    const orderEmail = String(o.email || '').trim().toLowerCase()
+    const orderPhone = String(o.phone || '').trim()
+    const orderCustomerName = String(o.customerName || '').trim()
+    const orderRecipientName = String(o.recipientName || '').trim()
+
+    if (targetUserId && orderUserId && orderUserId === targetUserId) return true
+    if (targetEmails.size > 0 && orderEmail && targetEmails.has(orderEmail)) return true
+    if (targetPhone && orderPhone && orderPhone === targetPhone) return true
+    if (targetNames.size > 0 && (targetNames.has(orderCustomerName) || targetNames.has(orderRecipientName))) return true
+    return false
+  })
+})
+
+const completedCustomerOrders = computed(() =>
+  allCustomerOrders.value.filter(o => String(o.status || '').trim() === '已完成')
+)
+
+const completedTotalSpent = computed(() =>
+  completedCustomerOrders.value.reduce(
+    (sum, o) => sum + Number(adminStore.getOrderPaidAmount(o) || 0),
+    0
+  )
+)
+
+const completedOrderCount = computed(() => completedCustomerOrders.value.length)
+
+const customerOrders = computed(() => allCustomerOrders.value.slice(0, 5))
+
 const statusLabel = (status) => {
   if (status === 'PENDING') return '待處理'
   if (status === 'PROCESSING') return '處理中'
@@ -297,6 +463,23 @@ const scrollToBottom = () => {
     }
   })
 }
+
+onMounted(async () => {
+  await Promise.all([
+    chatStore.fetchThreads(),
+    authStore.fetchMemberList(),
+    adminStore.fetchOrders(),
+    marketingStore.isLoaded ? Promise.resolve() : marketingStore.fetchMarketingConfig()
+  ])
+  scrollToBottom()
+})
+
+watch(
+  () => chatStore.activeThread.messages?.length,
+  () => {
+    scrollToBottom()
+  }
+)
 
 const selectThread = async (userId) => {
   chatStore.activeUserId = userId
@@ -336,12 +519,18 @@ const handleAdminSend = async () => {
   const textToSend = inputText.value.trim()
   const imgToSend = pendingImage.value
 
-  const created = await chatStore.sendMessage(userId, textToSend, 'admin', imgToSend)
-  if (!created) return
-
-  await chatStore.markAsRead(userId)
   inputText.value = ''
   clearPendingImage()
+  scrollToBottom()
+
+  const created = await chatStore.sendMessage(userId, textToSend, 'admin', imgToSend)
+  if (!created) {
+    if (!inputText.value) inputText.value = textToSend
+    if (!pendingImage.value && imgToSend) pendingImage.value = imgToSend
+    return
+  }
+
+  await chatStore.markAsRead(userId)
   scrollToBottom()
 }
 </script>
@@ -403,51 +592,38 @@ const handleAdminSend = async () => {
 .cs-thread-item {
   width: 100%;
   box-sizing: border-box;
-  padding: 14px 14px;
+  cursor: pointer;
+  padding: 13px 14px;
   border-radius: 14px;
   background-color: #ffffff;
   border: 1px solid #ede8e1;
-  cursor: pointer;
-  overflow: hidden;
   transition: all 0.18s ease;
 }
 
 .cs-thread-item:hover {
-  background-color: #fcfaf7;
-  border-color: #ded6cb;
+  border-color: #cbbba8;
+  box-shadow: 0 3px 10px rgba(45, 38, 33, 0.04);
 }
 
 .cs-thread-item.is-active {
-  background-color: #ffffff;
+  background-color: #f3ede4;
   border-color: #2d2621;
-  box-shadow: 0 4px 14px rgba(45, 38, 33, 0.07);
+  box-shadow: 0 4px 12px rgba(45, 38, 33, 0.06);
 }
 
 .cs-thread-inner {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
   width: 100%;
   min-width: 0;
-}
-
-.cs-avatar {
-  width: 42px;
-  height: 42px;
-  border: 1px solid #ede8e1;
-  flex-shrink: 0;
-}
-
-.cs-avatar-sm {
-  width: 40px;
-  height: 40px;
-  border: 1px solid #ede8e1;
 }
 
 .cs-thread-content {
   flex: 1 1 0%;
   min-width: 0;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .cs-thread-top-row {
@@ -455,9 +631,7 @@ const handleAdminSend = async () => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  width: 100%;
   min-width: 0;
-  margin-bottom: 4px;
 }
 
 .cs-thread-name {
@@ -467,66 +641,64 @@ const handleAdminSend = async () => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 1 1 auto;
   min-width: 0;
 }
 
 .cs-thread-time {
   font-size: 10.5px;
-  color: #8c827a;
-  white-space: nowrap;
+  color: #8c8279;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .cs-thread-msg {
-  font-size: 11.5px;
+  font-size: 12px;
   color: #70665f;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  width: 100%;
-  margin-bottom: 8px;
+  line-height: 1.4;
 }
 
 .cs-thread-bottom-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
 }
 
 .cs-status-tag {
-  font-size: 10px;
+  font-size: 10.5px;
+  font-weight: 600;
   padding: 2px 9px;
   border-radius: 999px;
-  font-weight: 600;
   white-space: nowrap;
 }
 
 .cs-status-tag.status-pending {
-  background-color: #fff1f0;
-  color: #cf1322;
-  border: 1px solid #ffa39e;
+  background-color: #fdf2f2;
+  color: #b42318;
+  border: 1px solid #f9d7d4;
 }
 
 .cs-status-tag.status-processing {
-  background-color: #fffbe6;
-  color: #d48806;
-  border: 1px solid #ffe58f;
+  background-color: #fef9ec;
+  color: #b54708;
+  border: 1px solid #fbe6b2;
 }
 
 .cs-status-tag.status-resolved {
-  background-color: #f6ffed;
-  color: #389e0d;
-  border: 1px solid #b7eb8f;
+  background-color: #effaf3;
+  color: #067647;
+  border: 1px solid #ccebd8;
 }
 
 .cs-thread-unread {
-  background-color: #dc3545;
+  background-color: #b42318;
   color: #ffffff;
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;
   white-space: nowrap;
@@ -534,95 +706,79 @@ const handleAdminSend = async () => {
 }
 
 .cs-main-header {
-  padding: 18px 24px;
+  padding: 16px 22px;
   border-bottom: 1px solid #ede8e1;
-  min-height: 76px;
 }
 
 .cs-status-select {
   font-size: 12px;
-  padding: 6px 32px 6px 14px;
+  padding: 6px 28px 6px 14px;
   border-color: #dcd6cd;
-  cursor: pointer;
+  background-color: #faf8f5;
+  color: #2d2621;
+  width: auto;
 }
 
 .cs-main-messages {
-  background-color: #faf8f5;
-  padding: 24px 28px;
-  gap: 20px;
+  padding: 22px;
+  gap: 16px;
+  background-color: #fcfaf7;
 }
 
-.cs-admin-bubble {
-  max-width: 74%;
-  padding: 14px 18px;
-  font-size: 13px;
-  line-height: 1.6;
+.cs-msg-meta {
+  font-size: 10.5px;
+  color: #8c8279;
+}
+
+.cs-msg-bubble {
+  max-width: 75%;
+  padding: 12px 16px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  border-radius: 16px;
   word-break: break-word;
-  box-shadow: 0 2px 8px rgba(45, 38, 33, 0.04);
 }
 
-.cs-admin-bubble.is-admin {
-  background-color: #2d2621;
-  color: #ffffff;
-  border-radius: 18px 18px 4px 18px;
-}
-
-.cs-admin-bubble.is-customer {
+.cs-msg-bubble.is-customer {
   background-color: #ffffff;
   color: #2d2621;
-  border: 1px solid #e8e2da;
-  border-radius: 18px 18px 18px 4px;
+  border: 1px solid #e6dfd5;
+  border-top-left-radius: 4px;
+  box-shadow: 0 2px 6px rgba(45, 38, 33, 0.03);
 }
 
-.cs-admin-image-wrap {
-  border-radius: 12px;
-  overflow: hidden;
-  max-width: 280px;
+.cs-msg-bubble.is-admin {
+  background-color: #2d2621;
+  color: #ffffff;
+  border-top-right-radius: 4px;
+  box-shadow: 0 3px 8px rgba(45, 38, 33, 0.12);
 }
 
-.cs-admin-image {
-  width: 100%;
-  max-height: 260px;
+.cs-msg-image {
+  max-width: 220px;
+  max-height: 220px;
+  border-radius: 10px;
   object-fit: cover;
-  display: block;
   cursor: zoom-in;
-  transition: opacity 0.15s ease;
-}
-
-.cs-admin-image:hover {
-  opacity: 0.92;
+  display: block;
 }
 
 .cs-main-footer {
-  padding: 18px 24px;
+  padding: 16px 22px 20px;
   border-top: 1px solid #ede8e1;
 }
 
-.cs-pending-preview {
-  background-color: #faf8f5;
-  border: 1px solid #e8e2da;
-  border-radius: 12px;
-  padding: 8px 14px;
-}
-
-.cs-pending-thumb {
-  width: 44px;
-  height: 44px;
-  border: 1px solid #ded6cb;
-}
-
 .cs-upload-btn {
-  width: 42px;
-  height: 42px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
-  border: 1px solid #dcd6cd;
   background-color: #faf8f5;
+  border: 1px solid #dcd6cd;
+  color: #2d2621;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 17px;
-  cursor: pointer;
-  transition: all 0.15s ease;
+  padding: 0;
 }
 
 .cs-upload-btn:hover {

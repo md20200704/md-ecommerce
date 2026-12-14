@@ -134,6 +134,63 @@ function isWithinSevenDayReturnWindow(ord) {
   return today <= deadline
 }
 
+async function resolveOrderTargetUserId(client, ord, fallbackUserId = null) {
+  if (ord?.user_id) return ord.user_id
+  if (ord?.email) {
+    const uRes = await client.query(`SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`, [ord.email])
+    if (uRes.rows[0]?.id) return uRes.rows[0].id
+  }
+  return fallbackUserId || null
+}
+
+async function returnInStockOrderItemsToCart(client, orderId, targetUserId) {
+  if (!targetUserId) return { returnedCount: 0, skippedCount: 0 }
+  const itemsRes = await client.query(`SELECT * FROM order_items WHERE order_id = $1`, [orderId])
+  let returnedCount = 0
+  let skippedCount = 0
+
+  for (const item of itemsRes.rows) {
+    const qty = Math.max(1, Number(item.quantity || 1))
+    let sku = null
+    if (item.sku_id) {
+      const skuRes = await client.query(
+        `SELECT sku_id, stock FROM product_skus WHERE sku_id = $1 LIMIT 1`,
+        [item.sku_id]
+      )
+      sku = skuRes.rows[0]
+    } else if (item.product_id) {
+      const skuRes = await client.query(
+        `SELECT sku_id, stock FROM product_skus WHERE product_id = $1 AND color = $2 AND size = $3 LIMIT 1`,
+        [item.product_id, item.color, item.size]
+      )
+      sku = skuRes.rows[0]
+    }
+
+    const currentStock = sku ? Number(sku.stock || 0) : null
+    if (sku && currentStock < qty) {
+      skippedCount += 1
+      continue
+    }
+
+    if (!item.product_id) {
+      skippedCount += 1
+      continue
+    }
+
+    const cartItemId = `${item.product_id}-${item.color}-${item.size}`
+    await client.query(
+      `INSERT INTO cart_items (cart_item_id, user_id, product_id, sku_id, color, size, quantity, selected)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+       ON CONFLICT (user_id, cart_item_id) DO UPDATE
+       SET quantity = cart_items.quantity + EXCLUDED.quantity, selected = TRUE`,
+      [cartItemId, targetUserId, Number(item.product_id), sku?.sku_id || item.sku_id || null, item.color, item.size, qty]
+    )
+    returnedCount += 1
+  }
+
+  return { returnedCount, skippedCount }
+}
+
 function isOrderOwnedByUser(ord, authUser) {
   if (!ord || !authUser) return false
   if (authUser.role === 'ADMIN') return true
@@ -344,6 +401,7 @@ export default async function handler(req, res) {
       const orders = orderRes.rows.map(o => ({
         id: o.order_id,
         orderId: o.order_id,
+        userId: o.user_id || '',
         customerName: o.customer_name,
         recipientName: o.recipient_name,
         phone: o.phone,
@@ -386,6 +444,47 @@ export default async function handler(req, res) {
         const { rows } = await query(`SELECT status, user_id, email FROM orders WHERE order_id = $1`, [orderId])
         if (!rows[0]) return res.status(404).json({ success: false, message: '找不到該筆訂單' })
         if (!isOrderOwnedByUser(rows[0], authUser)) return res.status(403).json({ success: false, message: '無權操作此訂單' })
+
+        if (rows[0].status === '待付款') {
+          const cancelOutcome = await withTransaction(async (client) => {
+            const ordRes = await client.query(`SELECT order_id, status, user_id, email FROM orders WHERE order_id = $1 FOR UPDATE`, [orderId])
+            const ord = ordRes.rows[0]
+            if (!ord) throw new Error('找不到該筆訂單')
+            if (ord.status !== '待付款') {
+              return { alreadyChanged: true, status: ord.status }
+            }
+
+            await client.query(
+              `UPDATE orders SET status = '已取消', cancel_reason = $2, cancelled_at = NOW() WHERE order_id = $1`,
+              [orderId, reason]
+            )
+
+            const fallbackUserId = authUser.role !== 'ADMIN' ? authUser.id : null
+            const targetUserId = await resolveOrderTargetUserId(client, ord, fallbackUserId)
+            const { returnedCount, skippedCount } = await returnInStockOrderItemsToCart(client, orderId, targetUserId)
+
+            await writeAuditLog(client, {
+              operator: authUser.name,
+              ip: getClientIp(req),
+              action: '顧客取消待付款訂單',
+              detail: `訂單 #${orderId} 尚未付款，顧客已直接取消（原因：${reason}）${returnedCount > 0 ? `，已將 ${returnedCount} 項有庫存商品退回購物車` : ''}`
+            })
+            return { alreadyChanged: false, returnedCount, skippedCount }
+          })
+
+          if (cancelOutcome.alreadyChanged) {
+            return res.status(400).json({ success: false, message: `訂單狀態已變更為「${cancelOutcome.status}」，無法直接取消` })
+          }
+
+          return res.status(200).json({
+            success: true,
+            status: '已取消',
+            returnedCount: cancelOutcome.returnedCount,
+            skippedCount: cancelOutcome.skippedCount,
+            message: `已取消待付款訂單 #${orderId}${cancelOutcome.returnedCount > 0 ? `，並將 ${cancelOutcome.returnedCount} 項有庫存商品退回您的購物車` : ''}`
+          })
+        }
+
         if (!['待出貨', '處理中', '已付款', '已建立'].includes(rows[0].status)) {
           return res.status(400).json({ success: false, message: '此訂單無法直接申請取消' })
         }
@@ -399,7 +498,7 @@ export default async function handler(req, res) {
           action: '顧客申請取消訂單',
           detail: `訂單 #${orderId} 提出取消申請（原因：${reason}）`
         })
-        return res.status(200).json({ success: true, message: `已送出訂單 #${orderId} 取消申請` })
+        return res.status(200).json({ success: true, status: '申請取消中', message: `已送出訂單 #${orderId} 取消申請` })
       }
 
       if (action === 'approve-cancel') {
@@ -411,7 +510,10 @@ export default async function handler(req, res) {
           if (!ord) throw new Error('找不到該筆訂單')
           if (ord.status === '已取消') throw new Error('此訂單已取消，請勿重複處理')
 
-          const refundInfo = await refundLinePayIfNeeded(client, orderId, ord)
+          const wasUnpaid = ord.status === '待付款'
+          const refundInfo = wasUnpaid
+            ? { attempted: false, refunded: false, note: '待付款訂單尚未付款，無需呼叫金流退款' }
+            : await refundLinePayIfNeeded(client, orderId, ord)
 
           await client.query(
             `UPDATE orders
@@ -422,37 +524,39 @@ export default async function handler(req, res) {
             [orderId, refundInfo.refunded]
           )
 
-          const itemsRes = await client.query(`SELECT * FROM order_items WHERE order_id = $1`, [orderId])
-          for (const item of itemsRes.rows) {
-            if (item.sku_id) {
-              const skuUpd = await client.query(
-                `UPDATE product_skus SET stock = stock + $2 WHERE sku_id = $1 RETURNING stock`,
-                [item.sku_id, item.quantity]
-              )
-              if (skuUpd.rows[0]) {
+          if (!wasUnpaid) {
+            const itemsRes = await client.query(`SELECT * FROM order_items WHERE order_id = $1`, [orderId])
+            for (const item of itemsRes.rows) {
+              if (item.sku_id) {
+                const skuUpd = await client.query(
+                  `UPDATE product_skus SET stock = stock + $2 WHERE sku_id = $1 RETURNING stock`,
+                  [item.sku_id, item.quantity]
+                )
+                if (skuUpd.rows[0]) {
+                  await client.query(
+                    `INSERT INTO stock_logs (id, sku_id, product_name, change_qty, after_stock, reason, operator)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                    ['LOG-' + Date.now().toString().slice(-6) + Math.floor(Math.random() * 10), item.sku_id, `${item.name} (${item.color}/${item.size})`, item.quantity, skuUpd.rows[0].stock, `核准取消回補 (訂單 ${orderId})`, authUser.name]
+                  )
+                }
+              }
+              if (item.product_id) {
                 await client.query(
-                  `INSERT INTO stock_logs (id, sku_id, product_name, change_qty, after_stock, reason, operator)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-                  ['LOG-' + Date.now().toString().slice(-6) + Math.floor(Math.random() * 10), item.sku_id, `${item.name} (${item.color}/${item.size})`, item.quantity, skuUpd.rows[0].stock, `核准取消回補 (訂單 ${orderId})`, authUser.name]
+                  `UPDATE products SET sales_count = GREATEST(0, sales_count - $2), is_published = TRUE WHERE id = $1`,
+                  [item.product_id, item.quantity]
                 )
               }
             }
-            if (item.product_id) {
-              await client.query(
-                `UPDATE products SET sales_count = GREATEST(0, sales_count - $2), is_published = TRUE WHERE id = $1`,
-                [item.product_id, item.quantity]
-              )
-            }
           }
 
-          const pts = Number(ord.points_used || 0)
+          const pts = wasUnpaid ? 0 : Number(ord.points_used || 0)
           if (pts > 0 && ord.user_id) {
             await client.query(`UPDATE users SET points = points + $2 WHERE id = $1`, [ord.user_id, pts])
             await grantUserPoints(client, { userId: ord.user_id, orderId: `${orderId}-REFUND`, points: pts })
           }
 
           let couponRestored = false
-          if (ord.user_coupon_id) {
+          if (!wasUnpaid && ord.user_coupon_id) {
             const cpnRes = await client.query(
               `UPDATE user_coupons
                SET is_used = FALSE, used_at = NULL
@@ -462,15 +566,18 @@ export default async function handler(req, res) {
             couponRestored = cpnRes.rowCount > 0
           }
 
+          const targetUserId = await resolveOrderTargetUserId(client, ord)
+          const { returnedCount } = await returnInStockOrderItemsToCart(client, orderId, targetUserId)
+
           await writeAuditLog(client, {
             actor: authUser.name,
             role: authUser.role,
             ip: getClientIp(req),
             action: '後台核准取消訂單',
             target: orderId,
-            details: `核准取消 #${orderId}，庫存與 ${pts} 點紅利已回補${couponRestored ? '，優惠券已退還' : ''}${refundInfo.refunded ? `，LINE Pay 已退款 NT$ ${refundInfo.refundAmount}（退款序號：${refundInfo.refundTransactionId || refundInfo.transactionId}）` : ''}`
+            details: `核准取消 #${orderId}，${wasUnpaid ? '待付款單免回補庫存' : `庫存與 ${pts} 點紅利已回補`}${couponRestored ? '，優惠券已退還' : ''}${returnedCount > 0 ? `，已將 ${returnedCount} 項有庫存商品退回買家購物車` : ''}${refundInfo.refunded ? `，LINE Pay 已退款 NT$ ${refundInfo.refundAmount}（退款序號：${refundInfo.refundTransactionId || refundInfo.transactionId}）` : ''}`
           })
-          return { pts, couponRestored, refundInfo }
+          return { wasUnpaid, pts, couponRestored, refundInfo, returnedCount }
         })
 
         const refundMsg = outcome.refundInfo.refunded
@@ -479,7 +586,8 @@ export default async function handler(req, res) {
         return res.status(200).json({
           success: true,
           refund: outcome.refundInfo,
-          message: `已核准取消訂單 #${orderId}，庫存已回補${outcome.pts > 0 ? `、退還 ${outcome.pts} 點紅利` : ''}${outcome.couponRestored ? '、退還優惠券' : ''}${refundMsg}。`
+          returnedCount: outcome.returnedCount,
+          message: `已核准取消訂單 #${orderId}${outcome.wasUnpaid ? '' : '，庫存已回補'}${outcome.pts > 0 ? `、退還 ${outcome.pts} 點紅利` : ''}${outcome.couponRestored ? '、退還優惠券' : ''}${outcome.returnedCount > 0 ? `、已將 ${outcome.returnedCount} 項有庫存商品退回買家購物車` : ''}${refundMsg}。`
         })
       }
 

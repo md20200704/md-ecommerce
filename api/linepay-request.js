@@ -1,5 +1,5 @@
 import crypto from 'crypto'
-import { withTransaction, verifyAuth, getCleanLinePaySite, getStoreSettings, ensureProductsSeasonColumn } from './_lib/db.js'
+import { withTransaction, verifyAuth, getCleanLinePaySite, getStoreSettings, ensureProductsSeasonColumn, getClientIp, writeAuditLog } from './_lib/db.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -55,10 +55,10 @@ export default async function handler(req, res) {
         if (!ord) {
           throw new Error('找不到此訂單')
         }
-        if (ord.user_id && Number(ord.user_id) !== Number(authUser.id)) {
-          throw new Error('無權限操作此訂單')
-        }
-        if (!ord.user_id && ord.email && authUser.email && ord.email !== authUser.email) {
+        const isAdmin = authUser.role === 'ADMIN'
+        const sameUserId = Boolean(ord.user_id && String(ord.user_id) === String(authUser.id))
+        const sameEmail = Boolean(ord.email && authUser.email && String(ord.email).toLowerCase() === String(authUser.email).toLowerCase())
+        if (!isAdmin && !sameUserId && !(!ord.user_id && sameEmail)) {
           throw new Error('無權限操作此訂單')
         }
         if (ord.status !== '待付款' || String(ord.payment_status || '').toUpperCase() === 'PAID') {
@@ -72,6 +72,8 @@ export default async function handler(req, res) {
 
         let itemsSubtotal = 0
         const lineProducts = []
+        const outOfStockItems = []
+        const inStockItems = []
         for (const item of itemsRes.rows) {
           const qty = Math.max(1, Number(item.quantity || 1))
           const unitPrice = Math.round(Number(item.price || 0))
@@ -91,16 +93,82 @@ export default async function handler(req, res) {
             )
             sku = skuRes.rows[0]
           }
-          if (sku && Number(sku.stock) < qty) {
-            throw new Error(`商品【${item.name} (${item.color}/${item.size})】庫存不足，無法重新付款`)
+          const currentStock = sku ? Number(sku.stock || 0) : null
+          if (sku && currentStock < qty) {
+            outOfStockItems.push({
+              productId: item.product_id,
+              skuId: sku.sku_id || item.sku_id || null,
+              name: item.name,
+              color: item.color,
+              size: item.size,
+              requestedQty: qty,
+              availableStock: currentStock
+            })
+          } else {
+            inStockItems.push({
+              productId: item.product_id,
+              skuId: sku?.sku_id || item.sku_id || null,
+              name: item.name,
+              color: item.color,
+              size: item.size,
+              quantity: qty
+            })
+            lineProducts.push({
+              id: String(item.product_id || item.id),
+              name: `${item.name} (${item.color}/${item.size})`,
+              quantity: qty,
+              price: unitPrice
+            })
+          }
+        }
+
+        if (outOfStockItems.length > 0) {
+          const outNames = outOfStockItems
+            .map(i => `${i.name} (${i.color}/${i.size})${i.availableStock > 0 ? ` [僅剩 ${i.availableStock} 件]` : ''}`)
+            .join('、')
+          const cancelReason = `付款前檢查無庫存自動取消（${outNames}）`
+          await client.query(
+            `UPDATE orders
+             SET status = '已取消',
+                 cancelled_at = NOW(),
+                 cancel_reason = $2
+             WHERE order_id = $1`,
+            [ord.order_id, cancelReason]
+          )
+
+          const targetUserId = ord.user_id || authUser.id
+          let returnedCount = 0
+          if (targetUserId) {
+            for (const okItem of inStockItems) {
+              if (!okItem.productId) continue
+              const cartItemId = `${okItem.productId}-${okItem.color}-${okItem.size}`
+              await client.query(
+                `INSERT INTO cart_items (cart_item_id, user_id, product_id, sku_id, color, size, quantity, selected)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+                 ON CONFLICT (user_id, cart_item_id) DO UPDATE
+                 SET quantity = cart_items.quantity + EXCLUDED.quantity, selected = TRUE`,
+                [cartItemId, targetUserId, Number(okItem.productId), okItem.skuId || null, okItem.color, okItem.size, okItem.quantity]
+              )
+              returnedCount += 1
+            }
           }
 
-          lineProducts.push({
-            id: String(item.product_id || item.id),
-            name: `${item.name} (${item.color}/${item.size})`,
-            quantity: qty,
-            price: unitPrice
+          await writeAuditLog(client, {
+            actor: authUser.name || authUser.email || '會員',
+            role: authUser.role || 'USER',
+            ip: getClientIp(req),
+            action: '待付款無庫存自動取消',
+            target: ord.order_id,
+            details: `訂單 #${ord.order_id} 重新付款時發現無庫存商品（${outNames}），已自動取消訂單並將 ${returnedCount} 項有庫存商品退回購物車`
           })
+
+          return {
+            outOfStock: true,
+            orderId: ord.order_id,
+            outOfStockItems,
+            outNames,
+            returnedCount
+          }
         }
 
         if (ord.user_coupon_id) {
@@ -152,6 +220,17 @@ export default async function handler(req, res) {
           packages: [{ id: 'PKG-' + ord.order_id, amount: totalAmount, name: 'M&D SELECT 選品訂單', products: lineProducts }]
         }
       })
+
+      if (retryResult.outOfStock) {
+        return res.status(409).json({
+          success: false,
+          outOfStock: true,
+          orderId: retryResult.orderId,
+          outOfStockItems: retryResult.outOfStockItems,
+          returnedCount: retryResult.returnedCount,
+          message: `商品【${retryResult.outNames}】已無庫存，系統已自動取消訂單 #${retryResult.orderId}${retryResult.returnedCount > 0 ? `，並將其餘 ${retryResult.returnedCount} 項有庫存商品自動退回您的購物車` : ''}。`
+        })
+      }
 
       finalOrderId = retryResult.finalOrderId
       linePayOrderId = retryResult.linePayOrderId
@@ -286,8 +365,9 @@ export default async function handler(req, res) {
         const shippingFee = isFreeShipping ? 0 : (isCvs ? 60 : 100)
         const totalAmount = Math.max(0, subtotal - couponDiscount - pointsDiscountTwd) + shippingFee
 
+        const cvsBrand = String(orderDraft.logisticsSubType || '7-11').trim() === '全家' ? '全家' : '7-11'
         const formattedAddress = isCvs
-          ? `[7-11] ${String(orderDraft.storeName).trim()} (${String(orderDraft.storeId).trim()})${orderDraft.storeAddress ? ` - ${String(orderDraft.storeAddress).trim()}` : ''}`
+          ? `[${cvsBrand}] ${String(orderDraft.storeName).trim()} (${String(orderDraft.storeId).trim()})${orderDraft.storeAddress ? ` - ${String(orderDraft.storeAddress).trim()}` : ''}`
           : orderDraft.shippingAddress
 
         await client.query(
@@ -313,7 +393,7 @@ export default async function handler(req, res) {
             totalAmount,
             isCvs ? 'CVS' : 'HOME',
             formattedAddress,
-            isCvs ? '7-11' : null,
+            isCvs ? cvsBrand : null,
             isCvs ? String(orderDraft.storeId).trim() : null,
             isCvs ? String(orderDraft.storeName).trim() : null,
             isCvs ? String(orderDraft.storeAddress || '').trim() : null
@@ -326,6 +406,10 @@ export default async function handler(req, res) {
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
             [finalOrderId, vi.productId, vi.skuId, vi.name, vi.color, vi.size, vi.price, vi.cost, vi.quantity, vi.image]
           )
+        }
+
+        if (authUser?.id) {
+          await client.query(`DELETE FROM cart_items WHERE user_id = $1 AND selected = TRUE`, [authUser.id])
         }
 
         const lineProducts = verifiedItems.map(vi => ({

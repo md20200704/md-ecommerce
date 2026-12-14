@@ -1,5 +1,31 @@
 <template>
   <div class="cs-widget-wrapper">
+    <!-- 懸浮未讀訊息氣泡 -->
+    <div
+      v-if="!isOpen && authStore.isLoggedIn && chatStore.customerUnreadCount > 0 && !dismissedBubble"
+      class="cs-unread-bubble shadow-sm"
+      @click="handleOpenWidget"
+    >
+      <div class="d-flex align-items-start justify-content-between gap-2">
+        <div style="min-width: 0;">
+          <div class="cs-unread-bubble-title font-monospace">
+            客服新回覆 ({{ chatStore.customerUnreadCount }})
+          </div>
+          <div class="cs-unread-bubble-text text-truncate">
+            {{ latestUnreadPreview }}
+          </div>
+        </div>
+        <button
+          type="button"
+          class="cs-unread-bubble-close"
+          aria-label="關閉未讀提醒"
+          @click.stop="dismissedBubble = true"
+        >
+          ✕
+        </button>
+      </div>
+    </div>
+
     <!-- 懸浮客服圓形按鈕（極簡精品線條圖標） -->
     <button
       v-if="!isOpen"
@@ -155,7 +181,7 @@
 </template>
 
 <script setup>
-import { ref, nextTick, watch } from 'vue'
+import { ref, computed, nextTick, watch } from 'vue'
 import { MessageCircle, ImagePlus, Sparkles, Lock } from 'lucide-vue-next'
 import { useChatStore } from '../stores/chatStore'
 import { useAuthStore } from '../stores/authStore'
@@ -164,6 +190,18 @@ import { showToast } from '../composables/useToast'
 const chatStore = useChatStore()
 const authStore = useAuthStore()
 const isOpen = ref(false)
+const dismissedBubble = ref(false)
+
+const latestUnreadPreview = computed(() => {
+  const uid = String(authStore.user?.id || '')
+  const lastReadId = Number(chatStore.lastReadAdminMsgIdByUser?.[uid] || 0)
+  const msgs = Array.isArray(chatStore.activeThread?.messages) ? chatStore.activeThread.messages : []
+  const unreadAdmin = msgs.filter(m => m.sender === 'admin' && Number(m.id || 0) > lastReadId)
+  const latest = unreadAdmin[unreadAdmin.length - 1]
+  if (!latest) return '您有新的客服回覆，點擊查看'
+  const text = String(latest.text || '').trim()
+  return text || '客服傳送了一張圖片'
+})
 const inputText = ref('')
 const pendingImage = ref(null)
 const previewLightboxImage = ref(null)
@@ -184,6 +222,7 @@ const handleOpenWidget = async () => {
     return
   }
   isOpen.value = true
+  scrollToBottom()
   await chatStore.fetchThreads()
   chatStore.markCustomerAsRead(authStore.user?.id)
   scrollToBottom()
@@ -210,14 +249,63 @@ watch(
   }
 )
 
-watch(
-  () => chatStore.activeThread.messages?.length,
-  () => {
-    if (isOpen.value && authStore.isLoggedIn) {
-      chatStore.markCustomerAsRead(authStore.user?.id)
-      scrollToBottom()
-    }
+const NOTIFIED_STORAGE_KEY = 'md_select_cs_notified_admin_msg_v1'
+const loadNotifiedMap = () => {
+  try {
+    return JSON.parse(localStorage.getItem(NOTIFIED_STORAGE_KEY) || '{}')
+  } catch {
+    return {}
   }
+}
+const saveNotifiedMap = (map) => {
+  try {
+    localStorage.setItem(NOTIFIED_STORAGE_KEY, JSON.stringify(map))
+  } catch {
+    // 忽略儲存限制
+  }
+}
+
+watch(
+  () => chatStore.activeThread.messages,
+  (msgs) => {
+    if (!authStore.isLoggedIn || !authStore.user?.id) return
+    const uid = authStore.user.id
+    const list = Array.isArray(msgs) ? msgs : []
+    const adminMsgs = list.filter(m => m.sender === 'admin' && Number(m.id || 0) > 0)
+    const latestAdminMsg = adminMsgs[adminMsgs.length - 1]
+    const latestAdminId = Number(latestAdminMsg?.id || 0)
+
+    if (isOpen.value) {
+      chatStore.markCustomerAsRead(uid)
+      if (latestAdminId > 0) {
+        const notifiedMap = loadNotifiedMap()
+        if (latestAdminId > Number(notifiedMap[uid] || 0)) {
+          notifiedMap[uid] = latestAdminId
+          saveNotifiedMap(notifiedMap)
+        }
+      }
+      scrollToBottom()
+      return
+    }
+
+    if (!authStore.isAdmin && latestAdminMsg && latestAdminId > 0) {
+      const lastReadId = Number(chatStore.lastReadAdminMsgIdByUser?.[uid] || 0)
+      const notifiedMap = loadNotifiedMap()
+      const lastNotifiedId = Number(notifiedMap[uid] || 0)
+
+      if (latestAdminId > lastReadId && latestAdminId > lastNotifiedId) {
+        dismissedBubble.value = false
+        notifiedMap[uid] = latestAdminId
+        saveNotifiedMap(notifiedMap)
+        const rawText = String(latestAdminMsg.text || '').trim()
+        const preview = rawText
+          ? (rawText.length > 40 ? `${rawText.slice(0, 40)}…` : rawText)
+          : '客服傳送了一張圖片'
+        showToast(preview, 'info', '客服新回覆')
+      }
+    }
+  },
+  { deep: true }
 )
 
 const triggerFileSelect = () => {
@@ -260,11 +348,17 @@ const handleSend = async () => {
   const textToSend = inputText.value.trim()
   const imgToSend = pendingImage.value
 
-  const created = await chatStore.sendMessage(uid, textToSend, 'user', imgToSend, false)
-  if (!created) return
-
   inputText.value = ''
   clearPendingImage()
+  scrollToBottom()
+
+  const created = await chatStore.sendMessage(uid, textToSend, 'user', imgToSend, false)
+  if (!created) {
+    if (!inputText.value) inputText.value = textToSend
+    if (!pendingImage.value && imgToSend) pendingImage.value = imgToSend
+    showToast('訊息發送失敗，請稍後再試', 'error', '發送失敗')
+    return
+  }
   scrollToBottom()
 
   setTimeout(async () => {
@@ -328,6 +422,57 @@ const handleSend = async () => {
 .cs-fab-btn:hover .cs-fab-inner-ring {
   border-color: rgba(212, 163, 115, 0.75);
   transform: scale(1.04);
+}
+
+.cs-unread-bubble {
+  position: absolute;
+  right: 0;
+  bottom: 68px;
+  width: 240px;
+  max-width: calc(100vw - 32px);
+  background-color: #ffffff;
+  color: #2d2621;
+  border: 1px solid #e8e2da;
+  border-radius: 14px;
+  padding: 10px 12px;
+  cursor: pointer;
+  animation: csFadeInUp 0.2s ease;
+}
+
+.cs-unread-bubble::after {
+  content: '';
+  position: absolute;
+  right: 20px;
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  background-color: #ffffff;
+  border-right: 1px solid #e8e2da;
+  border-bottom: 1px solid #e8e2da;
+  transform: rotate(45deg);
+}
+
+.cs-unread-bubble-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #b85042;
+  margin-bottom: 2px;
+}
+
+.cs-unread-bubble-text {
+  font-size: 12px;
+  color: #4a423b;
+}
+
+.cs-unread-bubble-close {
+  border: none;
+  background: transparent;
+  color: #8c8279;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .cs-unread-badge {

@@ -30,6 +30,26 @@ function redirectTo(res, location) {
   res.end()
 }
 
+function resolveCvsBrand(data) {
+  const subType = String(data.LogisticsSubType || '').trim().toUpperCase()
+  const extraData = String(data.ExtraData || '').trim().toUpperCase()
+  const queryBrand = String(data.brand || '').trim()
+
+  if (subType.startsWith('FAMI') || extraData === 'FAMI' || queryBrand === '全家') {
+    return '全家'
+  }
+  if (subType.startsWith('HILIFE')) {
+    return '萊爾富'
+  }
+  if (subType.startsWith('OKMART')) {
+    return 'OK超商'
+  }
+  if (queryBrand) {
+    return queryBrand
+  }
+  return '7-11'
+}
+
 export default async function handler(req, res) {
   const origin = getPublicOrigin(req)
   const data = { ...(req.query || {}), ...parseFormBody(req) }
@@ -37,11 +57,12 @@ export default async function handler(req, res) {
   const storeId = String(data.storeid || data.CVSStoreID || data.storeId || '').trim()
   const storeName = String(data.storename || data.CVSStoreName || data.storeName || '').trim()
   const storeAddress = String(data.storeaddress || data.CVSAddress || data.storeAddress || '').trim()
+  const brand = resolveCvsBrand(data)
 
   const params = new URLSearchParams()
+  params.set('brand', brand)
   if (storeId) {
     params.set('cvsSelected', '1')
-    params.set('brand', '7-11')
     params.set('storeId', storeId)
     params.set('storeName', storeName)
     params.set('storeAddress', storeAddress)

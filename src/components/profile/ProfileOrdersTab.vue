@@ -154,7 +154,7 @@
                   </button>
 
                   <button
-                    v-if="['待出貨', '處理中', '已付款'].includes(ord.status)"
+                    v-if="['待付款', '待出貨', '處理中', '已付款'].includes(ord.status)"
                     type="button"
                     class="btn btn-outline-danger btn-sm rounded-pill px-3 py-1 font-monospace fw-semibold"
                     style="font-size: 11.5px;"
@@ -238,7 +238,7 @@
                   📦 7 天鑑賞期中（至 {{ getOrderReturnDeadline(ord) }}，期滿自動完成並入帳點數）
                 </span>
                 <span v-else-if="ord.status === '待付款'" class="text-warning-emphasis fw-semibold">
-                  💳 此筆訂單尚未完成付款，請點擊下方按鈕前往 LINE Pay 完成付款
+                  💳 此筆訂單尚未完成付款，請點擊下方按鈕前往完成付款
                 </span>
                 <span v-else class="text-muted">
                   點擊下方「完成訂單」後即計入累積消費與紅利點數
@@ -426,17 +426,17 @@
                   :disabled="repayingOrderId === (ord.orderId || ord.id)"
                   @click="retryOrderPayment(ord)"
                 >
-                  {{ repayingOrderId === (ord.orderId || ord.id) ? '正在開啟 LINE Pay...' : '前往 LINE Pay 完成付款' }}
+                  {{ repayingOrderId === (ord.orderId || ord.id) ? '正在開啟付款頁...' : `前往 ${ord.paymentMethod || 'LINE Pay'} 完成付款` }}
                 </button>
 
                 <button
-                  v-if="['待出貨', '處理中', '已付款'].includes(ord.status)"
+                  v-if="['待付款', '待出貨', '處理中', '已付款'].includes(ord.status)"
                   type="button"
                   class="btn btn-outline-danger btn-sm rounded-pill px-4 py-2 font-monospace fw-semibold flex-grow-1 flex-sm-grow-0"
                   style="font-size: 12px;"
                   @click="handleCancelOrderRequest(ord)"
                 >
-                  取消訂單 (通知商家)
+                  {{ ord.status === '待付款' ? '取消訂單' : '取消訂單 (通知商家)' }}
                 </button>
 
                 <span
@@ -531,7 +531,7 @@
             <div class="md-cancel-header">
               <div>
                 <span class="md-cancel-eyebrow font-monospace">ORDER CANCELLATION</span>
-                <h3 class="md-cancel-title font-serif">申請取消未出貨訂單</h3>
+                <h3 class="md-cancel-title font-serif">{{ cancelModalState.order?.status === '待付款' ? '取消待付款訂單' : '申請取消未出貨訂單' }}</h3>
               </div>
               <button type="button" class="md-cancel-close" aria-label="關閉" @click="closeCancelModal">
                 ×
@@ -545,7 +545,7 @@
                   <span class="md-cancel-amount">NT$ {{ getOrderPaidAmount(cancelModalState.order || {}).toLocaleString() }}</span>
                 </div>
                 <div class="text-muted" style="font-size: 11px;">
-                  送出後將立即通知商家於後台確認，核准後庫存與折抵點數將自動回補。
+                  {{ cancelModalState.order?.status === '待付款' ? '此訂單尚未付款，確認後將立即取消訂單，並將有庫存的商品自動退回您的購物車。' : '送出後將立即通知商家於後台確認，核准後庫存、折抵點數與有庫存商品將自動退回。' }}
                 </div>
               </div>
 
@@ -595,7 +595,7 @@
                   @click="submitCancelOrderRequest"
                 >
                   <span v-if="cancelModalState.isSubmitting" class="spinner-border spinner-border-sm me-1"></span>
-                  確認送出取消申請
+                  {{ cancelModalState.order?.status === '待付款' ? '確認取消訂單' : '確認送出取消申請' }}
                 </button>
               </div>
             </div>
@@ -634,7 +634,9 @@ import ReturnModal from './ReturnModal.vue'
 import { useAuthStore } from '../../stores/authStore'
 import { useAdminStore } from '../../stores/adminStore'
 import { useProductStore } from '../../stores/productStore'
+import { useCartStore } from '../../stores/cartStore'
 import { getAuthToken } from '../../services/apiClient'
+import { submitEcpayForm } from '../../services/ecpay'
 import { showToast } from '../../composables/useToast'
 import { showConfirm } from '../../composables/useConfirm'
 
@@ -642,6 +644,7 @@ const route = useRoute()
 const authStore = useAuthStore()
 const adminStore = useAdminStore()
 const productStore = useProductStore()
+const cartStore = useCartStore()
 
 const currentUser = computed(() => authStore.user || {})
 
@@ -880,7 +883,9 @@ const retryOrderPayment = async (ord) => {
   repayingOrderId.value = orderId
   try {
     const token = getAuthToken()
-    const res = await fetch('/api/linepay-request', {
+    const isEcpay = ['信用卡一次付清', '超商代碼繳費', 'ATM 虛擬帳號'].includes(ord?.paymentMethod)
+    const endpoint = isEcpay ? '/api/ecpay-request' : '/api/linepay-request'
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -893,8 +898,14 @@ const retryOrderPayment = async (ord) => {
       })
     })
     const data = await res.json()
-    if (data.success && data.paymentUrl) {
+    if (!isEcpay && data.success && data.paymentUrl) {
       window.location.href = data.paymentUrl
+    } else if (isEcpay && data.success && data.actionUrl && data.formFields) {
+      submitEcpayForm(data.actionUrl, data.formFields)
+    } else if (data.outOfStock) {
+      ord.status = '已取消'
+      await Promise.all([cartStore.fetchCart(), refreshMemberOrders()])
+      showToast(data.message, 'warning', '商品已無庫存，訂單已取消')
     } else {
       showToast(data.message || '無法發起付款，請稍後再試', 'error', '重新付款失敗')
     }
@@ -934,12 +945,16 @@ const submitCancelOrderRequest = async () => {
       showToast(res?.message || '取消申請送出失敗，請稍後再試', 'error', '申請失敗')
       return
     }
-    ord.status = '申請取消中'
+    const nextStatus = res?.status || (ord.status === '待付款' ? '已取消' : '申請取消中')
+    ord.status = nextStatus
     ord.cancelReason = cleanReason
+    if (nextStatus === '已取消' && typeof cartStore.fetchCart === 'function') {
+      await cartStore.fetchCart()
+    }
     showToast(
-      res?.message || `已送出訂單 #${orderId} 的取消申請！`,
+      res?.message || (nextStatus === '已取消' ? `已取消待付款訂單 #${orderId}` : `已送出訂單 #${orderId} 的取消申請！`),
       'success',
-      '已送出取消申請'
+      nextStatus === '已取消' ? '訂單已取消' : '已送出取消申請'
     )
   } else {
     ord.status = '申請取消中'

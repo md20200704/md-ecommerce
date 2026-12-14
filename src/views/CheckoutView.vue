@@ -18,7 +18,7 @@
       v-if="route.query.cvsError === '1'"
       class="alert alert-warning rounded-4 border-warning-subtle p-3 mb-4 small font-monospace"
     >
-      ⚠️ 尚未取得 7-11 門市資料，請重新開啟電子地圖選擇取貨門市。
+      ⚠️ 尚未取得超商門市資料，請重新開啟電子地圖選擇取貨門市。
     </div>
 
     <div
@@ -51,8 +51,9 @@
 
             <div class="col-12">
               <label class="form-label text-secondary mb-1">配送方式 *</label>
-              <select v-model="form.shippingMethod" class="form-select form-select-sm">
-                <option value="CVS">7-ELEVEN 超商純取貨 (運費 NT$ 60)</option>
+              <select v-model="selectedShippingOption" class="form-select form-select-sm">
+                <option value="CVS_711">7-ELEVEN 超商純取貨 (運費 NT$ 60)</option>
+                <option value="CVS_FAMI">全家 FamilyMart 超商純取貨 (運費 NT$ 60)</option>
                 <option value="HOME">黑貓宅急便宅配到府 (運費 NT$ 100)</option>
               </select>
             </div>
@@ -62,25 +63,27 @@
                 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
                   <div>
                     <div class="fw-bold text-dark font-monospace" style="font-size: 12px;">
-                      🏪 7-ELEVEN 官方電子地圖選店 *
+                      🏪 {{ form.logisticsSubType === '全家' ? '全家 FamilyMart 綠界電子地圖選店 *' : '7-ELEVEN 官方電子地圖選店 *' }}
                     </div>
                     <div class="text-muted" style="font-size: 11px;">
-                      點擊開啟 7-11 地圖，選取門市後將自動跳回並帶入店號、店名與地址
+                      點擊開啟 {{ form.logisticsSubType }} 地圖，選取門市後將自動跳回並帶入店號、店名與地址
                     </div>
                   </div>
                   <button
                     type="button"
                     class="btn btn-primary btn-sm rounded-pill px-3.5 py-2 font-monospace fw-bold"
-                    @click="open711OfficialMap"
+                    :disabled="isOpeningMap"
+                    @click="openCvsMap"
                   >
-                    🗺️ {{ form.storeId ? '重新選擇 7-11 門市' : '開啟 7-11 電子地圖選店' }}
+                    <span v-if="isOpeningMap">開啟地圖中...</span>
+                    <span v-else>🗺️ {{ form.storeId ? `重新選擇 ${form.logisticsSubType} 門市` : `開啟 ${form.logisticsSubType} 電子地圖選店` }}</span>
                   </button>
                 </div>
 
                 <div class="p-3 rounded-3 border bg-white d-flex flex-column gap-2">
                   <div class="d-flex align-items-center justify-content-between">
                     <span class="font-monospace fw-bold" :class="form.storeId ? 'text-success' : 'text-secondary'" style="font-size: 11.5px;">
-                      {{ form.storeId ? `✓ 已帶入 7-11 門市：${form.storeName} (${form.storeId})` : '尚未選取門市（點擊上方按鈕選店後自動填入）' }}
+                      {{ form.storeId ? `✓ 已帶入 ${form.logisticsSubType} 門市：${form.storeName} (${form.storeId})` : '尚未選取門市（點擊上方按鈕選店後自動填入）' }}
                     </span>
                     <button
                       v-if="form.storeId || form.storeName"
@@ -193,12 +196,36 @@
             </div>
 
             <div class="col-12 pt-2 border-top">
-              <label class="form-label text-secondary mb-1">付款方式 *</label>
-              <div class="p-2.5 px-3 rounded-3 border bg-light d-flex align-items-center justify-content-between">
-                <span class="font-monospace fw-bold text-dark">LINE Pay 線上支付 (API v3)</span>
-                <span class="badge bg-success-subtle text-success border border-success-subtle font-monospace" style="font-size: 10px;">
-                  支援沙盒與正式交易跳轉
-                </span>
+              <label class="form-label text-secondary mb-2">付款方式 *</label>
+              <div class="d-flex flex-column gap-2">
+                <label
+                  v-for="opt in paymentOptions"
+                  :key="opt.value"
+                  class="p-2.5 px-3 rounded-3 border d-flex align-items-center justify-content-between gap-2 cursor-pointer saved-address-option"
+                  :class="form.paymentMethod === opt.value ? 'border-dark bg-light' : 'bg-white'"
+                  style="cursor: pointer;"
+                >
+                  <div class="d-flex align-items-center gap-2.5">
+                    <input
+                      v-model="form.paymentMethod"
+                      type="radio"
+                      name="paymentMethod"
+                      :value="opt.value"
+                      class="form-check-input mt-0"
+                    />
+                    <div>
+                      <div class="font-monospace fw-bold text-dark" style="font-size: 13px;">{{ opt.label }}</div>
+                      <div class="text-muted" style="font-size: 11px;">{{ opt.desc }}</div>
+                    </div>
+                  </div>
+                  <span
+                    class="badge font-monospace"
+                    :class="opt.badgeClass"
+                    style="font-size: 10px;"
+                  >
+                    {{ opt.badge }}
+                  </span>
+                </label>
               </div>
             </div>
           </form>
@@ -344,7 +371,7 @@
               <span>- NT$ {{ pointsDiscountAmount.toLocaleString() }}</span>
             </div>
             <div class="d-flex justify-content-between">
-              <span class="text-muted">物流運費 ({{ form.shippingMethod === 'CVS' ? '7-11 純取貨' : '黑貓宅配' }})</span>
+              <span class="text-muted">物流運費 ({{ form.shippingMethod === 'CVS' ? `${form.logisticsSubType} 純取貨` : '黑貓宅配' }})</span>
               <span v-if="isFreeShippingQualified" class="text-success fw-bold">
                 NT$ 0 (滿 ${{ freeShippingThreshold.toLocaleString() }} 免運)
               </span>
@@ -366,8 +393,8 @@
               :disabled="isSubmitting || checkoutItems.length === 0 || currentUser?.riskStatus === 'BLOCK_ORDER'"
               @click="submitOrder"
             >
-              <span v-if="isSubmitting">正在連線至 LINE Pay 付款頁面...</span>
-              <span v-else>前往 LINE Pay 線上付款 (NT$ {{ finalTotalAmount.toLocaleString() }})</span>
+              <span v-if="isSubmitting">正在連線至 {{ form.paymentMethod }} 付款頁面...</span>
+              <span v-else>前往 {{ form.paymentMethod }} 線上付款 (NT$ {{ finalTotalAmount.toLocaleString() }})</span>
             </button>
           </div>
         </div>
@@ -384,6 +411,7 @@ import { useAuthStore } from '../stores/authStore'
 import { useMarketingStore } from '../stores/marketingStore'
 import { useProductStore } from '../stores/productStore'
 import { getAuthToken } from '../services/apiClient'
+import { submitEcpayForm } from '../services/ecpay'
 import { showToast } from '../composables/useToast'
 
 const CHECKOUT_DRAFT_KEY = 'md_checkout_form_draft_v1'
@@ -396,6 +424,7 @@ const marketingStore = useMarketingStore()
 const productStore = useProductStore()
 
 const isSubmitting = ref(false)
+const isOpeningMap = ref(false)
 const isLoadingSavedAddresses = ref(false)
 const showSavedAddressPicker = ref(false)
 const checkoutItems = computed(() => cartStore.selectedItems)
@@ -427,6 +456,49 @@ const form = reactive({
   shippingAddress: '',
   paymentMethod: 'LINE Pay'
 })
+
+const selectedShippingOption = computed({
+  get: () => {
+    if (form.shippingMethod === 'HOME') return 'HOME'
+    return form.logisticsSubType === '全家' ? 'CVS_FAMI' : 'CVS_711'
+  },
+  set: (val) => {
+    if (val === 'HOME') {
+      form.shippingMethod = 'HOME'
+      return
+    }
+    const nextBrand = val === 'CVS_FAMI' ? '全家' : '7-11'
+    if (form.logisticsSubType !== nextBrand) {
+      clearSelectedStore()
+    }
+    form.shippingMethod = 'CVS'
+    form.logisticsSubType = nextBrand
+  }
+})
+
+const paymentOptions = [
+  {
+    value: 'LINE Pay',
+    label: 'LINE Pay 線上支付 (API v3)',
+    desc: '支援 LINE Pay 餘額與綁定信用卡付款',
+    badge: 'LINE Pay 沙盒/正式',
+    badgeClass: 'bg-success-subtle text-success border border-success-subtle'
+  },
+  {
+    value: '信用卡一次付清',
+    label: '綠界 ECPay 信用卡一次付清',
+    desc: '測試卡號：4311-9522-2222-2222（3D 簡訊碼 1234）',
+    badge: '綠界測試環境',
+    badgeClass: 'bg-primary-subtle text-primary border border-primary-subtle'
+  },
+  {
+    value: '超商代碼繳費',
+    label: '綠界 ECPay 超商代碼繳費',
+    desc: '取得超商繳費代碼後至四大超商機台繳費',
+    badge: '綠界測試環境',
+    badgeClass: 'bg-primary-subtle text-primary border border-primary-subtle'
+  }
+]
 
 const formatSavedAddress = (addr) => {
   if (!addr) return ''
@@ -535,6 +607,8 @@ const saveCheckoutDraft = () => {
         phone: form.phone,
         email: form.email,
         shippingMethod: form.shippingMethod,
+        logisticsSubType: form.logisticsSubType,
+        paymentMethod: form.paymentMethod,
         storeId: form.storeId,
         storeName: form.storeName,
         storeAddress: form.storeAddress,
@@ -552,9 +626,46 @@ const saveCheckoutDraft = () => {
 const open711OfficialMap = () => {
   pendingSelectedIds.value = checkoutItems.value.map(i => i.cartItemId)
   saveCheckoutDraft()
-  const callbackUrl = `${window.location.origin}/api/cvs-map-callback`
+  const callbackUrl = `${window.location.origin}/api/cvs-map-callback?brand=7-11`
   const mapUrl = `https://emap.presco.com.tw/c2cemap.ashx?eshopid=870&&servicetype=1&url=${encodeURIComponent(callbackUrl)}`
   window.location.href = mapUrl
+}
+
+const openEcpayCvsMap = async (brand = '全家') => {
+  if (isOpeningMap.value) return
+  pendingSelectedIds.value = checkoutItems.value.map(i => i.cartItemId)
+  saveCheckoutDraft()
+  isOpeningMap.value = true
+  try {
+    const res = await fetch('/api/ecpay-cvs-map', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        brand,
+        isCollection: 'N',
+        device: typeof window !== 'undefined' && window.innerWidth < 768 ? '1' : '0',
+        originUrl: window.location.origin
+      })
+    })
+    const data = await res.json()
+    if (data.success && data.actionUrl && data.formFields) {
+      submitEcpayForm(data.actionUrl, data.formFields)
+    } else {
+      isOpeningMap.value = false
+      showToast(data.message || '無法開啟綠界超商電子地圖', 'error', '開啟地圖失敗')
+    }
+  } catch (err) {
+    isOpeningMap.value = false
+    showToast('連線至超商電子地圖失敗：' + err.message, 'error', '連線異常')
+  }
+}
+
+const openCvsMap = () => {
+  if (form.logisticsSubType === '全家') {
+    openEcpayCvsMap('全家')
+  } else {
+    open711OfficialMap()
+  }
 }
 
 const tryRestoreSelectedSnapshot = () => {
@@ -589,6 +700,8 @@ onMounted(() => {
         if (draft.phone) form.phone = draft.phone
         if (draft.email) form.email = draft.email
         if (draft.shippingMethod) form.shippingMethod = draft.shippingMethod
+        if (draft.logisticsSubType) form.logisticsSubType = draft.logisticsSubType
+        if (draft.paymentMethod) form.paymentMethod = draft.paymentMethod
         if (draft.storeId) form.storeId = draft.storeId
         if (draft.storeName) form.storeName = draft.storeName
         if (draft.storeAddress) form.storeAddress = draft.storeAddress
@@ -605,13 +718,14 @@ onMounted(() => {
     }
 
     if (route.query.storeId) {
+      const returnedBrand = String(route.query.brand || '').trim() === '全家' ? '全家' : '7-11'
       form.shippingMethod = 'CVS'
-      form.logisticsSubType = '7-11'
+      form.logisticsSubType = returnedBrand
       form.storeId = String(route.query.storeId || '')
       form.storeName = String(route.query.storeName || '')
       form.storeAddress = String(route.query.storeAddress || '')
       saveCheckoutDraft()
-      showToast(`已自動帶入 7-11 門市：${form.storeName} (${form.storeId})`, 'success', '7-11 門市已選取')
+      showToast(`已自動帶入 ${returnedBrand} 門市：${form.storeName} (${form.storeId})`, 'success', `${returnedBrand} 門市已選取`)
     }
     router.replace({ path: '/checkout' })
   } else {
@@ -802,8 +916,9 @@ const submitOrder = async () => {
     showToast('請完整填寫收件人姓名與聯絡手機！', 'warning', '資料未完整')
     return
   }
+  const cvsBrand = form.logisticsSubType === '全家' ? '全家' : '7-11'
   if (form.shippingMethod === 'CVS' && (!form.storeId.trim() || !form.storeName.trim())) {
-    showToast('請先開啟 7-11 電子地圖選擇取貨門市！', 'warning', '尚未選擇 7-11 門市')
+    showToast(`請先開啟 ${cvsBrand} 電子地圖選擇取貨門市！`, 'warning', `尚未選擇 ${cvsBrand} 門市`)
     return
   }
   if (form.shippingMethod === 'HOME' && !form.shippingAddress.trim()) {
@@ -827,7 +942,7 @@ const submitOrder = async () => {
   if (shippingFee.value > 0) {
     lineProducts.push({
       id: 'SHIPPING',
-      name: form.shippingMethod === 'HOME' ? '黑貓宅急便運費' : '7-11 純取貨運費',
+      name: form.shippingMethod === 'HOME' ? '黑貓宅急便運費' : `${cvsBrand} 純取貨運費`,
       quantity: 1,
       price: Math.round(shippingFee.value)
     })
@@ -853,7 +968,7 @@ const submitOrder = async () => {
 
   const resolvedAddress =
     form.shippingMethod === 'CVS'
-      ? `[7-11] ${form.storeName.trim()} (${form.storeId.trim()})${form.storeAddress.trim() ? ` - ${form.storeAddress.trim()}` : ''}`
+      ? `[${cvsBrand}] ${form.storeName.trim()} (${form.storeId.trim()})${form.storeAddress.trim() ? ` - ${form.storeAddress.trim()}` : ''}`
       : form.shippingAddress.trim()
 
   const pendingOrderDraft = {
@@ -868,12 +983,12 @@ const submitOrder = async () => {
     appliedCouponInstanceId: appliedCoupon.value?.instanceId || null,
     shippingFee: shippingFee.value,
     shippingMethod: form.shippingMethod,
-    logisticsSubType: form.shippingMethod === 'CVS' ? '7-11' : null,
+    logisticsSubType: form.shippingMethod === 'CVS' ? cvsBrand : null,
     storeId: form.shippingMethod === 'CVS' ? form.storeId.trim() : null,
     storeName: form.shippingMethod === 'CVS' ? form.storeName.trim() : null,
     storeAddress: form.shippingMethod === 'CVS' ? form.storeAddress.trim() : null,
     shippingAddress: resolvedAddress,
-    paymentMethod: 'LINE Pay',
+    paymentMethod: form.paymentMethod || 'LINE Pay',
     recipientName: form.recipientName,
     phone: form.phone,
     email: form.email,
@@ -883,29 +998,45 @@ const submitOrder = async () => {
 
   try {
     const token = getAuthToken()
-    const res = await fetch('/api/linepay-request', {
+    const isLinePay = form.paymentMethod === 'LINE Pay'
+    const endpoint = isLinePay ? '/api/linepay-request' : '/api/ecpay-request'
+    const payload = isLinePay
+      ? {
+          orderId,
+          amount: Math.round(finalTotalAmount.value),
+          packages,
+          originUrl: window.location.origin,
+          orderDraft: pendingOrderDraft
+        }
+      : {
+          orderId,
+          paymentMethod: form.paymentMethod,
+          originUrl: window.location.origin,
+          orderDraft: pendingOrderDraft
+        }
+
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {})
       },
-      body: JSON.stringify({
-        orderId,
-        amount: Math.round(finalTotalAmount.value),
-        packages,
-        originUrl: window.location.origin,
-        orderDraft: pendingOrderDraft
-      })
+      body: JSON.stringify(payload)
     })
 
     const data = await res.json()
 
-    if (data.success && data.paymentUrl) {
+    if (isLinePay && data.success && data.paymentUrl) {
+      cartStore.items = cartStore.items.filter(i => !i.selected)
       sessionStorage.removeItem(CHECKOUT_DRAFT_KEY)
       window.location.href = data.paymentUrl
+    } else if (!isLinePay && data.success && data.actionUrl && data.formFields) {
+      cartStore.items = cartStore.items.filter(i => !i.selected)
+      sessionStorage.removeItem(CHECKOUT_DRAFT_KEY)
+      submitEcpayForm(data.actionUrl, data.formFields)
     } else {
       isSubmitting.value = false
-      showToast(`LINE Pay 請求失敗 (${data.returnCode || 'ERROR'})：${data.message || '請檢查環境變數或庫存狀態'}`, 'error', '金流請求失敗')
+      showToast(`${form.paymentMethod} 請求失敗 (${data.returnCode || 'ERROR'})：${data.message || '請檢查環境變數或庫存狀態'}`, 'error', '金流請求失敗')
     }
   } catch (err) {
     isSubmitting.value = false

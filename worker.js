@@ -3,6 +3,10 @@ import authHandler from './api/auth.js'
 import cartHandler from './api/cart.js'
 import chatHandler from './api/chat.js'
 import cvsMapCallbackHandler from './api/cvs-map-callback.js'
+import ecpayCvsMapHandler from './api/ecpay-cvs-map.js'
+import ecpayNotifyHandler from './api/ecpay-notify.js'
+import ecpayRequestHandler from './api/ecpay-request.js'
+import ecpayReturnHandler from './api/ecpay-return.js'
 import linepayConfirmHandler from './api/linepay-confirm.js'
 import linepayRequestHandler from './api/linepay-request.js'
 import marketingCmsHandler from './api/marketing-cms.js'
@@ -16,6 +20,10 @@ const API_ROUTES = {
   '/api/cart': cartHandler,
   '/api/chat': chatHandler,
   '/api/cvs-map-callback': cvsMapCallbackHandler,
+  '/api/ecpay-cvs-map': ecpayCvsMapHandler,
+  '/api/ecpay-notify': ecpayNotifyHandler,
+  '/api/ecpay-request': ecpayRequestHandler,
+  '/api/ecpay-return': ecpayReturnHandler,
   '/api/linepay-confirm': linepayConfirmHandler,
   '/api/linepay-request': linepayRequestHandler,
   '/api/marketing-cms': marketingCmsHandler,
@@ -31,7 +39,9 @@ const CACHE_PURGE_MAP = {
   '/api/products': ['/api/products'],
   '/api/marketing-cms': ['/api/marketing-cms'],
   '/api/orders': ['/api/products'],
-  '/api/linepay-confirm': ['/api/products']
+  '/api/linepay-confirm': ['/api/products'],
+  '/api/ecpay-notify': ['/api/products'],
+  '/api/ecpay-return': ['/api/products']
 }
 
 async function purgeEdgeCache(origin, paths) {
