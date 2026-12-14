@@ -4,7 +4,7 @@ import { apiRequest, getAuthToken } from '../services/apiClient'
 import { useAuthStore } from './authStore'
 
 const READ_STORAGE_KEY = 'md_select_cs_customer_read_v1'
-const POLL_INTERVAL_MS = 8000
+const POLL_INTERVAL_MS = 60000
 
 function loadReadMap() {
   try {

@@ -1,6 +1,6 @@
 <template>
   <!-- 外層加入安全的響應式內距，徹底解決手機貼邊與擠壓問題 -->
-  <div class="d-flex flex-column gap-4 w-100 px-3 px-sm-4 px-md-0" style="min-width: 0; overflow-x: hidden; box-sizing: border-box;">
+  <div class="d-flex flex-column gap-3 gap-md-4 w-100 px-0" style="min-width: 0; overflow-x: hidden; box-sizing: border-box;">
     
     <!-- 頂部頁頭與新增按鈕 -->
     <div class="d-flex justify-content-between align-items-end flex-wrap gap-3 py-2">
@@ -17,7 +17,7 @@
     <div class="row g-3">
       <div class="col-6 col-md-3">
         <div
-          class="stat-filter-card bg-white rounded-4 border shadow-2xs h-100 p-3.5 cursor-pointer"
+          class="stat-filter-card bg-white rounded-4 border shadow-2xs h-100 p-3 cursor-pointer"
           :class="{ 'is-active-dark': stockFilter === 'ALL' }"
           @click="stockFilter = 'ALL'; triggerSearch()"
         >
@@ -28,7 +28,7 @@
 
       <div class="col-6 col-md-3">
         <div
-          class="stat-filter-card bg-white rounded-4 border shadow-2xs h-100 p-3.5 cursor-pointer"
+          class="stat-filter-card bg-white rounded-4 border shadow-2xs h-100 p-3 cursor-pointer"
           :class="{ 'is-active-success': stockFilter === 'PUBLISHED' }"
           @click="stockFilter = 'PUBLISHED'; triggerSearch()"
         >
@@ -39,7 +39,7 @@
 
       <div class="col-6 col-md-3">
         <div
-          class="stat-filter-card bg-white rounded-4 border shadow-2xs h-100 p-3.5 cursor-pointer"
+          class="stat-filter-card bg-white rounded-4 border shadow-2xs h-100 p-3 cursor-pointer"
           :class="{ 'is-active-warning': stockFilter === 'LOW_STOCK' }"
           @click="stockFilter = 'LOW_STOCK'; triggerSearch()"
         >
@@ -50,7 +50,7 @@
 
       <div class="col-6 col-md-3">
         <div
-          class="stat-filter-card bg-white rounded-4 border shadow-2xs h-100 p-3.5 cursor-pointer"
+          class="stat-filter-card bg-white rounded-4 border shadow-2xs h-100 p-3 cursor-pointer"
           :class="{ 'is-active-muted': stockFilter === 'UNPUBLISHED' }"
           @click="stockFilter = 'UNPUBLISHED'; triggerSearch()"
         >
@@ -61,7 +61,7 @@
     </div>
 
     <!-- 2. 多條件進階篩選與搜尋工具列（點擊「查詢商品」才執行） -->
-    <div class="card-korean p-4 bg-white rounded-4 border shadow-xs">
+    <div class="card-korean p-3 p-sm-4 bg-white rounded-4 border shadow-xs">
       <div class="row g-3 align-items-center">
         <!-- 關鍵字搜尋框 -->
         <div class="col-12 col-md-4">
@@ -69,7 +69,7 @@
           <input
             v-model="tempKeyword"
             type="text"
-            class="form-control form-control-sm rounded-pill px-3.5 py-2"
+            class="form-control form-control-sm rounded-pill px-3 py-2"
             placeholder="搜尋商品名稱、細項或顏色..."
           />
         </div>
@@ -103,7 +103,7 @@
         <div class="col-12 col-md-3 d-flex align-items-end gap-2 pt-1 pt-sm-0">
           <button
             type="button"
-            class="btn btn-dark btn-sm rounded-pill px-3.5 py-2 font-monospace fw-bold shadow-2xs flex-grow-1"
+            class="btn btn-dark btn-sm rounded-pill px-3 py-2 font-monospace fw-bold shadow-2xs flex-grow-1"
             style="margin-top: auto;"
             @click="triggerSearch"
           >
@@ -122,8 +122,8 @@
     </div>
 
     <!-- 3. 商品列表與即時庫存區 -->
-    <div class="card-korean p-3.5 p-sm-4 bg-white rounded-4 border shadow-xs">
-      <div class="d-flex justify-content-between align-items-center mb-3.5 pb-2 border-bottom flex-wrap gap-2 px-1 px-sm-2">
+    <div class="card-korean p-3 p-sm-4 bg-white rounded-4 border shadow-xs">
+      <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom flex-wrap gap-2 px-1 px-sm-2">
         <h2 class="fs-6 fw-bold text-dark mb-0">商品庫存與規格明細列表</h2>
         <span class="text-muted small font-monospace">共顯示 {{ filteredProducts.length }} 款商品</span>
       </div>
@@ -135,11 +135,11 @@
           <table class="table align-middle mb-0 font-sans product-manage-table">
             <thead>
               <tr class="text-secondary text-nowrap" style="font-size: 11.5px;">
-                <th class="py-3 ps-3.5 pe-3" style="min-width: 250px;">商品資訊與分類</th>
+                <th class="py-3 ps-3 pe-3" style="min-width: 250px;">商品資訊與分類</th>
                 <th class="py-3 px-3" style="min-width: 105px;">販售狀態</th>
                 <th class="py-3 px-3" style="min-width: 185px;">售價 / 成本 / 毛利</th>
                 <th class="py-3 px-3" style="min-width: 260px;">SKU 規格與即時庫存</th>
-                <th class="py-3 ps-3 pe-3.5 text-end text-nowrap" style="min-width: 135px;">管理操作</th>
+                <th class="py-3 ps-3 pe-3 text-end text-nowrap" style="min-width: 135px;">管理操作</th>
               </tr>
             </thead>
             <tbody>
@@ -150,21 +150,21 @@
                 :class="{ 'is-unpublished': !isProductPublished(prod) }"
               >
                 <!-- 欄位 1：主圖與名稱 -->
-                <td class="py-3.5 ps-3.5 pe-3">
+                <td class="py-3 ps-3 pe-3">
                   <div class="d-flex align-items-center gap-3">
                     <div class="rounded-3 overflow-hidden border flex-shrink-0" style="width: 48px; height: 60px; background-color: #f7f4ef;">
                       <img v-if="prod.image" :src="prod.image" class="w-100 h-100 object-fit-cover" :class="{ 'opacity-50': !isProductPublished(prod) }" />
                       <div v-else class="w-100 h-100 d-flex align-items-center justify-content-center text-muted font-monospace" style="font-size: 10px;">無圖</div>
                     </div>
-                    <div class="min-w-0">
+                    <div class="flex-grow-1" style="min-width: 0; overflow: hidden;">
                       <div class="fw-bold text-truncate mb-1" :class="isProductPublished(prod) ? 'text-dark' : 'text-muted'" style="max-width: 190px; font-size: 13.5px;" :title="prod.name">
                         {{ prod.name }}
                       </div>
-                      <div class="text-muted small d-flex align-items-center flex-wrap gap-1.5" style="font-size: 11.5px;">
+                      <div class="text-muted small d-flex align-items-center flex-wrap gap-2" style="font-size: 11.5px;">
                         <span>{{ prod.category }}</span>
                         <span v-if="prod.subcategory" class="text-secondary"> · {{ prod.subcategory }}</span>
                         <span
-                          class="badge rounded-pill font-monospace px-2 py-0.5"
+                          class="badge rounded-pill font-monospace px-2 py-1"
                           :class="prod.seasonType === 'OFF_SEASON' ? 'bg-warning-subtle text-warning-emphasis border border-warning-subtle' : 'bg-dark text-white'"
                           style="font-size: 9.5px;"
                         >
@@ -176,13 +176,13 @@
                 </td>
 
                 <!-- 欄位 2：狀態 -->
-                <td class="py-3.5 px-3 text-nowrap">
-                  <span v-if="isProductPublished(prod)" class="status-pill pill-published d-inline-flex align-items-center gap-1.5 px-3 py-1 rounded-pill fw-medium">
+                <td class="py-3 px-3 text-nowrap">
+                  <span v-if="isProductPublished(prod)" class="status-pill pill-published d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill fw-medium">
                     <span class="status-dot"></span>
                     <span>上架中</span>
                   </span>
                   <div v-else class="d-flex flex-column align-items-start gap-1">
-                    <span class="status-pill pill-unpublished d-inline-flex align-items-center gap-1.5 px-3 py-1 rounded-pill fw-medium">
+                    <span class="status-pill pill-unpublished d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill fw-medium">
                       <span class="status-dot"></span>
                       <span>已下架</span>
                     </span>
@@ -193,9 +193,9 @@
                 </td>
 
                 <!-- 欄位 3：售價成本毛利（金額與 % 之間保留清晰空格） -->
-                <td class="py-3.5 px-3 font-monospace">
+                <td class="py-3 px-3 font-monospace">
                   <div class="d-flex flex-column gap-1">
-                    <div class="d-flex align-items-baseline gap-1.5 flex-wrap">
+                    <div class="d-flex align-items-baseline gap-2 flex-wrap">
                       <span class="fw-bold" :class="Number(prod.originalPrice || prod.price) > Number(prod.price) ? 'text-danger' : 'text-dark'" style="font-size: 13.5px;">
                         NT$ {{ (prod.price || 0).toLocaleString() }}
                       </span>
@@ -206,7 +206,7 @@
                     <div class="text-secondary" style="font-size: 11px;">成本 ${{ getProductCost(prod).toLocaleString() }}</div>
                     <div class="d-flex align-items-center gap-2" style="font-size: 11.5px;">
                       <span class="text-secondary">毛利 ${{ getGrossProfit(prod.price, getProductCost(prod)).toLocaleString() }}</span>
-                      <span class="badge rounded-pill px-2 py-0.5 font-monospace ms-1" :class="getMarginBadgeClass(getGrossMarginRate(prod.price, getProductCost(prod)))" style="font-size: 10px;">
+                      <span class="badge rounded-pill px-2 py-1 font-monospace ms-1" :class="getMarginBadgeClass(getGrossMarginRate(prod.price, getProductCost(prod)))" style="font-size: 10px;">
                         {{ getGrossMarginRate(prod.price, getProductCost(prod)) }} %
                       </span>
                     </div>
@@ -214,30 +214,30 @@
                 </td>
 
                 <!-- 欄位 4：SKU 庫存 -->
-                <td class="py-3.5 px-3">
-                  <div class="d-flex flex-column gap-1.5 py-1 font-monospace" style="font-size: 11.5px;">
-                    <div v-for="sku in (prod.skus || [])" :key="sku.skuId" class="sku-stock-pill d-flex align-items-center justify-content-between px-2.5 py-1.5 rounded-2 border bg-white">
+                <td class="py-3 px-3">
+                  <div class="d-flex flex-column gap-2 py-1 font-monospace" style="font-size: 11.5px;">
+                    <div v-for="sku in (prod.skus || [])" :key="sku.skuId" class="sku-stock-pill d-flex align-items-center justify-content-between px-2 py-1 rounded-2 border bg-white">
                       <span class="text-secondary text-truncate pe-2" style="max-width: 130px;">{{ sku.color }} / {{ sku.size }}</span>
                       <span class="fw-bold text-nowrap" :class="sku.stock === 0 ? 'text-danger' : sku.stock <= 5 ? 'text-warning-emphasis' : 'text-dark'">
                         {{ sku.stock }} 件
                       </span>
                     </div>
-                    <div class="text-end text-muted font-monospace mt-0.5" style="font-size: 10.5px;">
+                    <div class="text-end text-muted font-monospace mt-1" style="font-size: 10.5px;">
                       總庫存：<strong :class="getTotalStock(prod) === 0 ? 'text-danger' : 'text-dark'">{{ getTotalStock(prod) }} 件</strong>
                     </div>
                   </div>
                 </td>
 
                 <!-- 欄位 5：操作（按鈕獨立分開、不擠壓） -->
-                <td class="py-3.5 ps-3 pe-3.5 text-end text-nowrap">
+                <td class="py-3 ps-3 pe-3 text-end text-nowrap">
                   <div class="d-flex flex-column align-items-end gap-2" style="width: 105px; margin-left: auto;">
-                    <button type="button" class="btn btn-sm rounded-pill py-1.5 font-monospace w-100 shadow-2xs" :class="isProductPublished(prod) ? 'btn-outline-secondary' : 'btn-success fw-bold'" style="font-size: 11px;" @click="toggleProductPublishStatus(prod)">
+                    <button type="button" class="btn btn-sm rounded-pill py-1 font-monospace w-100 shadow-2xs" :class="isProductPublished(prod) ? 'btn-outline-secondary' : 'btn-success fw-bold'" style="font-size: 11px;" @click="toggleProductPublishStatus(prod)">
                       {{ isProductPublished(prod) ? '下架' : '上架' }}
                     </button>
-                    <button type="button" class="btn btn-outline-dark btn-sm rounded-pill py-1.5 font-monospace w-100 shadow-2xs" style="font-size: 11px;" @click="openEditProductModal(prod)">
+                    <button type="button" class="btn btn-outline-dark btn-sm rounded-pill py-1 font-monospace w-100 shadow-2xs" style="font-size: 11px;" @click="openEditProductModal(prod)">
                       編輯
                     </button>
-                    <button type="button" class="btn btn-outline-danger btn-sm rounded-pill py-1.5 font-monospace w-100 shadow-2xs" style="font-size: 11px;" @click="deleteProductPermanently(prod)">
+                    <button type="button" class="btn btn-outline-danger btn-sm rounded-pill py-1 font-monospace w-100 shadow-2xs" style="font-size: 11px;" @click="deleteProductPermanently(prod)">
                       刪除
                     </button>
                   </div>
@@ -248,11 +248,11 @@
         </div>
 
         <!-- 【手機／窄螢幕版顯示模式】：精美獨立卡片清單 (d-lg-none) 獨立狀態、升級版展開收合按鈕 -->
-        <div class="d-lg-none d-flex flex-column gap-3.5 px-1">
+        <div class="d-lg-none d-flex flex-column gap-3">
           <div
             v-for="prod in filteredProducts"
             :key="prod.id"
-            class="bg-white rounded-4 border p-4 shadow-2xs position-relative overflow-hidden"
+            class="bg-white rounded-4 border p-3 p-sm-4 shadow-2xs position-relative overflow-hidden"
             :class="{ 'opacity-75 bg-light': !isProductPublished(prod) }"
           >
             <!-- 卡片頂部第一行：商品主圖、名稱與分類 -->
@@ -261,15 +261,15 @@
                 <img v-if="prod.image" :src="prod.image" class="w-100 h-100 object-fit-cover" />
                 <div v-else class="w-100 h-100 d-flex align-items-center justify-content-center text-muted font-monospace" style="font-size: 10px;">無圖</div>
               </div>
-              <div class="min-w-0 flex-grow-1">
+              <div class="flex-grow-1" style="min-width: 0; overflow: hidden;">
                 <div class="fw-bold text-dark text-truncate mb-1" style="font-size: 14.5px;" :title="prod.name">
                   {{ prod.name }}
                 </div>
-                <div class="text-muted small d-flex align-items-center flex-wrap gap-1.5" style="font-size: 11.5px;">
+                <div class="text-muted small d-flex align-items-center flex-wrap gap-2" style="font-size: 11.5px;">
                   <span>{{ prod.category }}</span>
                   <span v-if="prod.subcategory"> · {{ prod.subcategory }}</span>
                   <span
-                    class="badge rounded-pill font-monospace px-2 py-0.5"
+                    class="badge rounded-pill font-monospace px-2 py-1"
                     :class="prod.seasonType === 'OFF_SEASON' ? 'bg-warning-subtle text-warning-emphasis border border-warning-subtle' : 'bg-dark text-white'"
                     style="font-size: 9.5px;"
                   >
@@ -280,7 +280,7 @@
             </div>
 
             <!-- 卡片第二行：販售狀態膠囊（放置於圖片與名稱下方，絕對不跑版） -->
-            <div class="d-flex align-items-center justify-content-between mb-3 pb-2.5 border-bottom font-monospace" style="font-size: 12px;">
+            <div class="d-flex align-items-center justify-content-between mb-3 pb-3 border-bottom font-monospace" style="font-size: 12px;">
               <span class="text-secondary fw-semibold">販售狀態：</span>
               <div>
                 <span v-if="isProductPublished(prod)" class="status-pill pill-published px-3 py-1 rounded-pill fw-medium d-inline-block text-center" style="font-size: 11px;">
@@ -293,7 +293,7 @@
             </div>
 
             <!-- 卡片第三行：價格、毛利（金額與 % 保持空格） -->
-            <div class="d-flex justify-content-between align-items-center mb-3 font-monospace bg-light p-3 rounded-3 border" style="font-size: 12.5px;">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 font-monospace bg-light p-3 rounded-3 border" style="font-size: 12.5px;">
               <div>
                 <span class="text-muted" style="font-size: 11px;">售價：</span>
                 <strong :class="Number(prod.originalPrice || prod.price) > Number(prod.price) ? 'text-danger' : 'text-dark'">
@@ -315,7 +315,7 @@
             </div>
 
             <!-- 卡片第四行：升級版優化按鈕 —— 點擊可確實控制下方 SKU 庫存細節的展開與收合 -->
-            <div class="d-flex align-items-center justify-content-between mb-2 pt-1">
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2 pt-1">
               <span class="text-muted font-monospace" style="font-size: 11.5px;">
                 全規格總庫存：<strong :class="getTotalStock(prod) === 0 ? 'text-danger' : 'text-dark'">{{ getTotalStock(prod) }} 件</strong>
               </span>
@@ -349,7 +349,7 @@
             </div>
 
             <!-- 卡片第五行：管理操作按鈕（分開排列、大面積觸控） -->
-            <div class="d-flex align-items-center gap-2.5 pt-2.5 border-top">
+            <div class="d-flex align-items-center flex-wrap gap-2 pt-3 border-top">
               <button
                 type="button"
                 class="btn btn-sm rounded-pill py-2 font-monospace flex-grow-1 fw-semibold shadow-2xs"
@@ -390,7 +390,7 @@
     <Teleport to="body">
       <div v-if="showEditModal" class="modal fade show d-block modal-backdrop-custom d-flex align-items-center justify-content-center p-2 p-sm-3" tabindex="-1" style="z-index: 1070;">
         <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable w-100 m-2 m-sm-auto" style="max-width: 740px;">
-          <div class="modal-content rounded-4 border-0 p-4 shadow-xl box-sizing-border">
+          <div class="modal-content rounded-4 border-0 p-3 p-sm-4 shadow-xl box-sizing-border">
             <div class="modal-header border-0 pb-2">
               <div>
                 <h3 class="modal-title fs-5 fw-bold text-dark font-serif">編輯商品資料與庫存</h3>
@@ -400,7 +400,7 @@
             </div>
 
             <div class="modal-body small px-1 py-2">
-              <form id="editProductForm" @submit.prevent="saveEditedProduct" class="d-flex flex-column gap-3.5">
+              <form id="editProductForm" @submit.prevent="saveEditedProduct" class="d-flex flex-column gap-3">
                 <div class="row g-3">
                   <div class="col-12 col-sm-8">
                     <label class="form-label text-secondary fw-semibold mb-1">商品名稱 *</label>
@@ -517,11 +517,11 @@
                     type="file"
                     multiple
                     accept="image/*"
-                    class="form-control form-control-sm mb-2.5"
+                    class="form-control form-control-sm mb-3"
                     @change="handleEditImagesUpload"
                   />
 
-                  <div v-if="editForm.images.length > 0" class="d-flex flex-wrap gap-2.5">
+                  <div v-if="editForm.images.length > 0" class="d-flex flex-wrap gap-2">
                     <div
                       v-for="(imgUrl, idx) in editForm.images"
                       :key="idx"
@@ -533,7 +533,7 @@
                       
                       <span
                         v-if="idx === 0"
-                        class="position-absolute bottom-0 start-0 w-100 bg-dark text-white text-center font-monospace py-0.5"
+                        class="position-absolute bottom-0 start-0 w-100 bg-dark text-white text-center font-monospace py-1"
                         style="font-size: 9.5px;"
                       >
                         ★ 主封面
@@ -577,7 +577,7 @@
                       :key="sku.skuId || sIdx"
                       class="row g-2 align-items-center bg-white p-2 rounded-2 border mx-0"
                     >
-                      <div class="col-4">
+                      <div class="col-6 col-sm-4">
                         <input
                           v-model="sku.color"
                           required
@@ -586,7 +586,7 @@
                           placeholder="顏色"
                         />
                       </div>
-                      <div class="col-3">
+                      <div class="col-6 col-sm-3">
                         <input
                           v-model="sku.size"
                           required
@@ -595,7 +595,7 @@
                           placeholder="尺寸"
                         />
                       </div>
-                      <div class="col-3">
+                      <div class="col-9 col-sm-3">
                         <div class="input-group input-group-sm">
                           <span class="input-group-text bg-light font-monospace" style="font-size: 10.5px;">庫存</span>
                           <input
@@ -607,7 +607,7 @@
                           />
                         </div>
                       </div>
-                      <div class="col-2 text-end">
+                      <div class="col-3 col-sm-2 text-end">
                         <button
                           v-if="editForm.skus.length > 1"
                           type="button"
@@ -646,13 +646,13 @@
     <Teleport to="body">
       <div v-if="showNewModal" class="modal fade show d-block modal-backdrop-custom d-flex align-items-center justify-content-center p-2 p-sm-3" tabindex="-1" style="z-index: 1070;">
         <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable w-100 m-2 m-sm-auto" style="max-width: 740px;">
-          <div class="modal-content rounded-4 border-0 p-4 shadow-xl box-sizing-border">
+          <div class="modal-content rounded-4 border-0 p-3 p-sm-4 shadow-xl box-sizing-border">
             <div class="modal-header border-0 pb-0">
               <h3 class="modal-title fs-5 fw-bold text-dark font-serif">新增上架商品</h3>
               <button type="button" class="btn-close shadow-none" @click="showNewModal = false"></button>
             </div>
             <div class="modal-body small px-1 py-3">
-              <form @submit.prevent="createNewProduct" class="d-flex flex-column gap-3.5">
+              <form @submit.prevent="createNewProduct" class="d-flex flex-column gap-3">
                 <div>
                   <label class="form-label text-secondary fw-semibold mb-1">商品名稱 *</label>
                   <input v-model="newForm.name" required type="text" class="form-control form-control-sm py-2" placeholder="請輸入商品名稱..." />
@@ -751,7 +751,7 @@
                 </div>
 
                 <div class="p-3 rounded-3 bg-light border">
-                  <label class="form-label text-dark fw-bold mb-1.5">商品展示圖集 (支援一次選取多張照片上傳)</label>
+                  <label class="form-label text-dark fw-bold mb-2">商品展示圖集 (支援一次選取多張照片上傳)</label>
                   <input type="file" multiple accept="image/*" class="form-control form-control-sm mb-2" @change="handleNewImagesUpload" />
                   <div v-if="newForm.images.length > 0" class="d-flex flex-wrap gap-2 mt-2">
                     <div
@@ -792,7 +792,7 @@
                       :key="sku.skuId || sIdx"
                       class="row g-2 align-items-center bg-white p-2 rounded-2 border mx-0"
                     >
-                      <div class="col-4">
+                      <div class="col-6 col-sm-4">
                         <input
                           v-model="sku.color"
                           required
@@ -801,7 +801,7 @@
                           placeholder="顏色 (例: 燕麥)"
                         />
                       </div>
-                      <div class="col-3">
+                      <div class="col-6 col-sm-3">
                         <input
                           v-model="sku.size"
                           required
@@ -810,7 +810,7 @@
                           placeholder="尺寸 (例: S/F)"
                         />
                       </div>
-                      <div class="col-3">
+                      <div class="col-9 col-sm-3">
                         <div class="input-group input-group-sm">
                           <span class="input-group-text bg-light font-monospace" style="font-size: 10.5px;">庫存</span>
                           <input
@@ -822,7 +822,7 @@
                           />
                         </div>
                       </div>
-                      <div class="col-2 text-end">
+                      <div class="col-3 col-sm-2 text-end">
                         <button
                           v-if="newForm.skus.length > 1"
                           type="button"
@@ -837,7 +837,7 @@
                   </div>
                 </div>
 
-                <button type="submit" class="btn btn-dark w-100 rounded-pill py-2.5 fw-bold mt-1 shadow-2xs">
+                <button type="submit" class="btn btn-dark w-100 rounded-pill py-2 fw-bold mt-1 shadow-2xs">
                   確認上架商品
                 </button>
               </form>
@@ -848,7 +848,6 @@
     </Teleport>
   </div>
 </template>
-
 <script setup>
 import { ref, reactive, computed, watchEffect } from 'vue'
 import { useProductStore } from '../../stores/productStore'
@@ -1501,5 +1500,11 @@ const createNewProduct = async () => {
   margin-bottom: 1rem !important; /* 拉開標題與列表之間的距離 */
   padding-bottom: 0.85rem !important;
   border-bottom: 1px solid #ede8e1 !important;
+}
+
+@media (max-width: 575.98px) {
+  .stat-filter-card {
+    padding: 0.9rem 1rem;
+  }
 }
 </style>
