@@ -3,10 +3,10 @@
     <AppToast />
     <AppConfirmModal />
 
-    <Navbar v-if="!isAdminRoute" @open-auth="showAuthModal = true" />
+    <Navbar v-if="!isAdminRoute" @open-auth="openAuthModal" />
 
     <div class="flex-grow-1" :class="{ 'pb-mobile-nav': !isAdminRoute }">
-      <router-view @open-auth="showAuthModal = true" />
+      <router-view @open-auth="openAuthModal" />
     </div>
 
     <footer
@@ -26,12 +26,12 @@
         <div style="font-size: 11px;">公司名稱 : M & D</div>
         <div style="font-size: 11px;">公司地址 : 找址中</div>
         <div style="font-size: 11px;">客服信箱 : md20200704@gmail.com</div>
-        <!-- <div style="font-size: 11px;">KOREAN MINIMALIST ARCHIVE · ALL RIGHTS RESERVED.</div> -->
+        <div style="font-size: 11px;">KOREAN MINIMALIST ARCHIVE · ALL RIGHTS RESERVED.</div>
       </div>
     </footer>
 
     <CartDrawer />
-    <AuthModal :is-open="showAuthModal" @close="showAuthModal = false" />
+    <AuthModal :is-open="isAuthModalOpen" @close="closeAuthModal" />
     <CustomerServiceWidget v-if="!isAdminRoute" />
     <BottomNav v-if="!isAdminRoute" class="d-lg-none" />
   </div>
@@ -48,6 +48,7 @@ import CustomerServiceWidget from './components/CustomerServiceWidget.vue'
 import AppToast from './components/AppToast.vue'
 import AppConfirmModal from './components/AppConfirmModal.vue'
 import { showToast } from './composables/useToast'
+import { isAuthModalOpen, openAuthModal, closeAuthModal } from './composables/useAuthModal'
 import { useMarketingStore } from './stores/marketingStore'
 import { useProductStore } from './stores/productStore'
 import { useAuthStore } from './stores/authStore'
@@ -57,7 +58,6 @@ import { useChatStore } from './stores/chatStore'
 
 const route = useRoute()
 const isAdminRoute = computed(() => route.path.startsWith('/admin'))
-const showAuthModal = ref(false)
 
 const marketingStore = useMarketingStore()
 const productStore = useProductStore()

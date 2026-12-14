@@ -186,6 +186,7 @@ import { MessageCircle, ImagePlus, Sparkles, Lock } from 'lucide-vue-next'
 import { useChatStore } from '../stores/chatStore'
 import { useAuthStore } from '../stores/authStore'
 import { showToast } from '../composables/useToast'
+import { openAuthModal } from '../composables/useAuthModal'
 
 const chatStore = useChatStore()
 const authStore = useAuthStore()
@@ -219,6 +220,7 @@ const scrollToBottom = () => {
 const handleOpenWidget = async () => {
   if (!authStore.isLoggedIn) {
     showToast('請先登入會員以使用線上客服功能', 'warning', '請先登入')
+    openAuthModal()
     return
   }
   isOpen.value = true
@@ -311,6 +313,7 @@ watch(
 const triggerFileSelect = () => {
   if (!authStore.isLoggedIn) {
     showToast('請先登入會員後再傳送圖片', 'warning', '請先登入')
+    openAuthModal()
     return
   }
   if (fileInputRef.value) {
@@ -340,6 +343,7 @@ const clearPendingImage = () => {
 const handleSend = async () => {
   if (!authStore.isLoggedIn || !authStore.user?.id) {
     showToast('請先登入會員後再使用線上客服功能', 'warning', '請先登入')
+    openAuthModal()
     return
   }
   if (!inputText.value.trim() && !pendingImage.value) return

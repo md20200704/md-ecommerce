@@ -412,6 +412,7 @@ import { useProductStore } from '../stores/productStore'
 import { getAuthToken } from '../services/apiClient'
 import { submitEcpayForm } from '../services/ecpay'
 import { showToast } from '../composables/useToast'
+import { openAuthModal } from '../composables/useAuthModal'
 
 const CHECKOUT_DRAFT_KEY = 'md_checkout_form_draft_v1'
 
@@ -527,6 +528,7 @@ const selectSavedAddress = (addr) => {
 const handleAutoFillAddress = async () => {
   if (!authStore.isLoggedIn) {
     showToast('請先登入會員帳號，即可自動填入常用收件地址！', 'warning', '尚未登入')
+    openAuthModal()
     return
   }
 
@@ -761,7 +763,8 @@ const handleClaimAndApplyCode = async () => {
   }
 
   if (!authStore.isLoggedIn) {
-    showToast('請先登入會員帳號再領取優惠券！', 'error', '領取失敗')
+    showToast('請先登入會員帳號再領取優惠券！', 'warning', '請先登入')
+    openAuthModal()
     return
   }
 

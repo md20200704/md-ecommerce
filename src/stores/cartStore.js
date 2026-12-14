@@ -1,7 +1,10 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useProductStore } from './productStore'
+import { useAuthStore } from './authStore'
 import { apiRequest, getAuthToken } from '../services/apiClient'
+import { showToast } from '../composables/useToast'
+import { openAuthModal } from '../composables/useAuthModal'
 
 export const useCartStore = defineStore('cartStore', () => {
   const productStore = useProductStore()
@@ -9,8 +12,22 @@ export const useCartStore = defineStore('cartStore', () => {
   const items = ref([])
   const isOpen = ref(false)
 
+  const ensureLoggedIn = (message = '請先登入會員帳號！') => {
+    const authStore = useAuthStore()
+    if (authStore.isLoggedIn || getAuthToken()) {
+      return true
+    }
+    showToast(message, 'warning', '請先登入')
+    openAuthModal()
+    return false
+  }
+
   const openDrawer = () => {
+    if (!ensureLoggedIn('請先登入會員帳號，即可查看與使用購物車！')) {
+      return false
+    }
     isOpen.value = true
+    return true
   }
 
   const closeDrawer = () => {
@@ -36,6 +53,10 @@ export const useCartStore = defineStore('cartStore', () => {
   }
 
   const addItem = (product, selectedColor, selectedSize, qty = 1) => {
+    if (!ensureLoggedIn('請先登入會員帳號，即可將商品加入購物車！')) {
+      return { success: false, requiresAuth: true, message: '請先登入會員' }
+    }
+
     const color = typeof selectedColor === 'object' ? selectedColor.color : selectedColor
     const size = typeof selectedColor === 'object' ? selectedColor.size : selectedSize
     const count = typeof selectedColor === 'object' ? (Number(selectedSize) || 1) : (Number(qty) || 1)

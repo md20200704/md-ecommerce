@@ -62,6 +62,7 @@ import ProfileAddressesTab from '../components/profile/ProfileAddressesTab.vue'
 import { useAuthStore } from '../stores/authStore'
 import { useAdminStore } from '../stores/adminStore'
 import { useProductStore } from '../stores/productStore'
+import { openAuthModal } from '../composables/useAuthModal'
 
 defineEmits(['open-auth'])
 
@@ -75,7 +76,11 @@ const currentUser = computed(() => authStore.user || {})
 const isUserLoggedIn = computed(() => Boolean(authStore.user?.isLoggedIn || authStore.isLoggedIn))
 
 onMounted(() => {
-  if (isUserLoggedIn.value && (adminStore.orders || []).length === 0) {
+  if (!isUserLoggedIn.value) {
+    openAuthModal()
+    return
+  }
+  if ((adminStore.orders || []).length === 0) {
     adminStore.fetchOrders()
   }
 })

@@ -444,6 +444,7 @@ import { useCartStore } from '../stores/cartStore'
 import { useAuthStore } from '../stores/authStore'
 import { useAdminStore } from '../stores/adminStore'
 import { showToast } from '../composables/useToast'
+import { openAuthModal } from '../composables/useAuthModal'
 import { updatePageSeo } from '../composables/useSeo'
 
 const route = useRoute()
@@ -626,6 +627,7 @@ const handleWishlistToggle = () => {
 
     if (res.requiresLogin || res.success === false) {
       showToast(res.message, 'warning', '請先登入')
+      openAuthModal()
       return
     }
 
@@ -640,6 +642,7 @@ const handleWishlistToggle = () => {
 const openRestockModal = () => {
   if (!authStore.user?.isLoggedIn) {
     showToast('請先登入會員以登記補貨提醒！', 'warning', '請先登入')
+    openAuthModal()
     return
   }
   restockForm.email = authStore.user.email || ''

@@ -107,6 +107,7 @@ import { useRouter } from 'vue-router'
 import { Heart } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/authStore'
 import { showToast } from '../composables/useToast'
+import { openAuthModal } from '../composables/useAuthModal'
 
 const props = defineProps({
   product: {
@@ -164,6 +165,7 @@ const handleWishlistToggle = () => {
 
     if (res.requiresLogin || res.success === false) {
       showToast(res.message, 'warning', '請先登入')
+      openAuthModal()
       return
     }
 
