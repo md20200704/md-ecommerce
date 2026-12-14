@@ -985,7 +985,7 @@ export default async function handler(req, res) {
         `UPDATE users
          SET name = COALESCE($2, name),
              phone = COALESCE($3, phone),
-             birthday = COALESCE($4, birthday)
+             birthday = COALESCE(users.birthday, $4)
          WHERE id = $1`,
         [authUser.id, name ?? null, phone ?? null, birthday || null]
       )

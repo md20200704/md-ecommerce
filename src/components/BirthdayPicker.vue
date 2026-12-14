@@ -71,10 +71,12 @@
       </div>
     </div>
 
-    <!-- 已完整選擇時的視覺預覽膠囊 -->
-    <div v-if="formattedPreview" class="md-birthday-preview font-monospace">
-      <span>🎂 {{ formattedPreview }}</span>
-      <span class="md-birthday-month-tag">{{ Number(selectedMonth) }} 月壽星</span>
+    <!-- 已完整選擇時僅顯示幾月壽星 -->
+    <div v-if="formattedPreview" class="md-birthday-badge-row">
+      <span class="md-birthday-month-tag font-monospace">
+        <span>🎂</span>
+        <span>{{ Number(selectedMonth) }} 月壽星</span>
+      </span>
     </div>
   </div>
 </template>
@@ -263,14 +265,26 @@ const handlePartChange = (part) => {
   font-size: 11px;
 }
 
+.md-birthday-badge-row {
+  margin-top: 10px;
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+}
+
 .md-birthday-month-tag {
-  background: #8c735b;
-  color: #ffffff;
-  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #f6f1ea;
+  color: #6b5642;
+  border: 1px solid #e2d6c5;
+  font-size: 11.5px;
   font-weight: 600;
-  padding: 1px 8px;
+  padding: 4px 12px;
   border-radius: 999px;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
   white-space: nowrap;
 }
 </style>

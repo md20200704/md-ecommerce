@@ -22,7 +22,10 @@
         </div>
         <div class="col-12 col-sm-6">
           <label class="form-label text-dark fw-bold small mb-1">🎂 會員生日日期</label>
-          <BirthdayPicker v-model="profileForm.birthday" />
+          <BirthdayPicker v-model="profileForm.birthday" :disabled="isBirthdayLocked" />
+          <div class="text-muted mt-1" style="font-size: 11px;">
+            {{ isBirthdayLocked ? '生日設定後即無法自行修改，如需變更請聯繫線上客服' : '生日儲存後即無法自行修改，請確認填寫正確' }}
+          </div>
         </div>
         <div class="col-12 pt-2">
           <button type="submit" class="btn btn-dark btn-sm rounded-pill px-4 py-2.5 fw-bold w-100 w-sm-auto">
@@ -101,7 +104,7 @@
 </template>
 
 <script setup>
-import { reactive, ref, computed } from 'vue'
+import { reactive, ref, computed, watch } from 'vue'
 import { useAuthStore } from '../../stores/authStore'
 import { apiRequest } from '../../services/apiClient'
 import { showToast } from '../../composables/useToast'
@@ -109,6 +112,7 @@ import BirthdayPicker from '../BirthdayPicker.vue'
 
 const authStore = useAuthStore()
 const currentUser = computed(() => authStore.user || {})
+const isBirthdayLocked = computed(() => Boolean(String(currentUser.value.birthday || '').trim()))
 
 const profileForm = reactive({
   name: currentUser.value.name || '',
@@ -116,6 +120,13 @@ const profileForm = reactive({
   email: currentUser.value.email || '',
   birthday: currentUser.value.birthday || ''
 })
+
+watch(
+  () => currentUser.value.birthday,
+  (val) => {
+    if (val) profileForm.birthday = val
+  }
+)
 
 const passwordForm = reactive({
   email: currentUser.value.email || '',
@@ -162,13 +173,16 @@ const handleChangePassword = async () => {
   }
 }
 
-const saveUserProfile = () => {
+const saveUserProfile = async () => {
   if (authStore.updateProfile) {
-    authStore.updateProfile({
+    const payload = {
       name: profileForm.name.trim(),
-      phone: profileForm.phone.trim(),
-      birthday: profileForm.birthday
-    })
+      phone: profileForm.phone.trim()
+    }
+    if (!isBirthdayLocked.value) {
+      payload.birthday = profileForm.birthday
+    }
+    await authStore.updateProfile(payload)
   }
   showToast('會員資料與生日已儲存！', 'success', '儲存成功')
 }

@@ -1,6 +1,6 @@
 <template>
-  <main class="container py-4 py-md-5 px-3 px-md-4" style="max-width: 1120px; margin: 0 auto;">
-    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4">
+  <main class="container checkout-main py-4 py-md-5 px-3 px-md-4" style="max-width: 1120px; margin: 0 auto;">
+    <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4">
       <h1 class="h4 fw-bold text-dark font-serif mb-0">填寫訂單與結帳</h1>
       <button type="button" class="btn btn-link text-secondary small text-decoration-none p-0" @click="cartStore.openDrawer()">
         ← 返回購物車修改勾選
@@ -28,12 +28,12 @@
       <strong>⚠️ 帳號下單權限受限：</strong>您的帳號目前因多次未取貨或異常紀錄已被系統暫停下單權限，如有疑問請聯繫品牌客服。
     </div>
 
-    <div class="row g-4">
+    <div class="row g-4 g-lg-5 align-items-start">
       <div class="col-12 col-lg-7">
-        <div class="card-korean p-3.5 p-md-4 bg-white rounded-4 border shadow-xs">
-          <h2 class="fs-6 fw-bold text-dark mb-3 pb-2 border-bottom">收件人與配送資訊</h2>
+        <div class="card-korean p-3 p-sm-4 bg-white rounded-4 border shadow-xs">
+          <h2 class="fs-6 fw-bold text-dark mb-4 pb-3 border-bottom">收件人與配送資訊</h2>
 
-          <form @submit.prevent="submitOrder" class="row g-3 small">
+          <form @submit.prevent="submitOrder" class="row g-3 g-md-4 small">
             <div class="col-12 col-sm-6">
               <label class="form-label text-secondary mb-1">收件人姓名 *</label>
               <input v-model="form.recipientName" required type="text" class="form-control form-control-sm" placeholder="請輸入真實姓名（超取需核對證件）" />
@@ -59,10 +59,10 @@
             </div>
 
             <div v-if="form.shippingMethod === 'CVS'" class="col-12">
-              <div class="p-3 rounded-4 border bg-light d-flex flex-column gap-3">
-                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <div class="p-3 p-sm-4 rounded-4 border bg-light d-flex flex-column gap-3">
+                <div class="d-flex flex-column flex-sm-row align-items-stretch align-items-sm-center justify-content-between gap-3">
                   <div>
-                    <div class="fw-bold text-dark font-monospace" style="font-size: 12px;">
+                    <div class="fw-bold text-dark font-monospace mb-1" style="font-size: 12px;">
                       🏪 {{ form.logisticsSubType === '全家' ? '全家 FamilyMart 綠界電子地圖選店 *' : '7-ELEVEN 官方電子地圖選店 *' }}
                     </div>
                     <div class="text-muted" style="font-size: 11px;">
@@ -71,7 +71,7 @@
                   </div>
                   <button
                     type="button"
-                    class="btn btn-primary btn-sm rounded-pill px-3.5 py-2 font-monospace fw-bold"
+                    class="btn btn-primary btn-sm rounded-pill px-4 py-2 font-monospace fw-bold cvs-map-btn flex-shrink-0"
                     :disabled="isOpeningMap"
                     @click="openCvsMap"
                   >
@@ -80,8 +80,8 @@
                   </button>
                 </div>
 
-                <div class="p-3 rounded-3 border bg-white d-flex flex-column gap-2">
-                  <div class="d-flex align-items-center justify-content-between">
+                <div class="p-3 rounded-3 border bg-white d-flex flex-column gap-3">
+                  <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
                     <span class="font-monospace fw-bold" :class="form.storeId ? 'text-success' : 'text-secondary'" style="font-size: 11.5px;">
                       {{ form.storeId ? `✓ 已帶入 ${form.logisticsSubType} 門市：${form.storeName} (${form.storeId})` : '尚未選取門市（點擊上方按鈕選店後自動填入）' }}
                     </span>
@@ -96,9 +96,9 @@
                     </button>
                   </div>
 
-                  <div class="row g-2">
+                  <div class="row g-2 g-sm-3">
                     <div class="col-12 col-sm-4">
-                      <label class="form-label text-secondary mb-0.5" style="font-size: 11px;">門市代號 *</label>
+                      <label class="form-label text-secondary mb-1" style="font-size: 11px;">門市代號 *</label>
                       <input
                         v-model="form.storeId"
                         type="text"
@@ -107,7 +107,7 @@
                       />
                     </div>
                     <div class="col-12 col-sm-8">
-                      <label class="form-label text-secondary mb-0.5" style="font-size: 11px;">門市名稱 *</label>
+                      <label class="form-label text-secondary mb-1" style="font-size: 11px;">門市名稱 *</label>
                       <input
                         v-model="form.storeName"
                         type="text"
@@ -116,7 +116,7 @@
                       />
                     </div>
                     <div class="col-12">
-                      <label class="form-label text-secondary mb-0.5" style="font-size: 11px;">門市地址</label>
+                      <label class="form-label text-secondary mb-1" style="font-size: 11px;">門市地址</label>
                       <input
                         v-model="form.storeAddress"
                         type="text"
@@ -130,11 +130,11 @@
             </div>
 
             <div v-else class="col-12">
-              <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-1">
+              <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
                 <label class="form-label text-secondary mb-0">宅配收件地址 *</label>
                 <button
                   type="button"
-                  class="btn btn-outline-dark btn-sm rounded-pill px-2.5 py-0.5 font-monospace d-inline-flex align-items-center gap-1"
+                  class="btn btn-outline-dark btn-sm rounded-pill px-3 py-1 font-monospace d-inline-flex align-items-center gap-1"
                   style="font-size: 11px;"
                   :disabled="isLoadingSavedAddresses"
                   @click="handleAutoFillAddress"
@@ -152,9 +152,9 @@
 
               <div
                 v-if="showSavedAddressPicker && savedAddresses.length > 0"
-                class="mt-2 p-2.5 rounded-3 border bg-light d-flex flex-column gap-2"
+                class="mt-3 p-3 rounded-3 border bg-light d-flex flex-column gap-2"
               >
-                <div class="d-flex align-items-center justify-content-between">
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
                   <span class="font-monospace fw-bold text-dark" style="font-size: 11.5px;">
                     會員中心已儲存地址（點擊套用）
                   </span>
@@ -171,11 +171,11 @@
                   v-for="addr in savedAddresses"
                   :key="addr.id"
                   type="button"
-                  class="btn btn-sm text-start bg-white border rounded-3 p-2.5 d-flex flex-column gap-1 saved-address-option"
+                  class="btn btn-sm text-start bg-white border rounded-3 p-3 d-flex flex-column gap-1 saved-address-option"
                   :class="{ 'border-dark': form.shippingAddress === formatSavedAddress(addr) }"
                   @click="selectSavedAddress(addr)"
                 >
-                  <div class="d-flex align-items-center justify-content-between gap-2 w-100">
+                  <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 w-100">
                     <span class="fw-bold text-dark" style="font-size: 12px;">
                       {{ addr.recipientName }}
                       <span class="font-monospace text-muted fw-normal ms-1">{{ addr.phone }}</span>
@@ -195,31 +195,31 @@
               </div>
             </div>
 
-            <div class="col-12 pt-2 border-top">
+            <div class="col-12 pt-3 mt-2 border-top">
               <label class="form-label text-secondary mb-2">付款方式 *</label>
-              <div class="d-flex flex-column gap-2">
+              <div class="d-flex flex-column gap-3">
                 <label
                   v-for="opt in paymentOptions"
                   :key="opt.value"
-                  class="p-2.5 px-3 rounded-3 border d-flex align-items-center justify-content-between gap-2 cursor-pointer saved-address-option"
+                  class="p-3 rounded-3 border d-flex align-items-center justify-content-between flex-wrap gap-2 cursor-pointer saved-address-option"
                   :class="form.paymentMethod === opt.value ? 'border-dark bg-light' : 'bg-white'"
                   style="cursor: pointer;"
                 >
-                  <div class="d-flex align-items-center gap-2.5">
+                  <div class="d-flex align-items-center gap-3 flex-grow-1" style="min-width: 0;">
                     <input
                       v-model="form.paymentMethod"
                       type="radio"
                       name="paymentMethod"
                       :value="opt.value"
-                      class="form-check-input mt-0"
+                      class="form-check-input mt-0 flex-shrink-0"
                     />
-                    <div>
+                    <div class="flex-grow-1" style="min-width: 0;">
                       <div class="font-monospace fw-bold text-dark" style="font-size: 13px;">{{ opt.label }}</div>
                       <div class="text-muted" style="font-size: 11px;">{{ opt.desc }}</div>
                     </div>
                   </div>
                   <span
-                    class="badge font-monospace"
+                    class="badge font-monospace flex-shrink-0"
                     :class="opt.badgeClass"
                     style="font-size: 10px;"
                   >
@@ -233,33 +233,33 @@
       </div>
 
       <div class="col-12 col-lg-5">
-        <div class="card-korean p-3.5 p-md-4 bg-white rounded-4 border shadow-xs sticky-lg-top" style="top: 90px;">
-          <h2 class="fs-6 fw-bold text-dark mb-3 pb-2 border-bottom">已選結帳商品 ({{ checkoutItems.length }} 項)</h2>
+        <div class="card-korean p-3 p-sm-4 bg-white rounded-4 border shadow-xs sticky-lg-top" style="top: 90px;">
+          <h2 class="fs-6 fw-bold text-dark mb-4 pb-3 border-bottom">已選結帳商品 ({{ checkoutItems.length }} 項)</h2>
 
           <div v-if="checkoutItems.length > 0" class="d-flex flex-column gap-3 mb-4">
             <div
               v-for="item in checkoutItems"
               :key="item.cartItemId"
-              class="d-flex align-items-center justify-content-between gap-2 pb-3 border-bottom small"
+              class="d-flex align-items-center justify-content-between gap-3 pb-3 border-bottom small"
             >
-              <div class="d-flex align-items-center gap-2.5 min-w-0">
-                <div class="rounded-2 overflow-hidden border flex-shrink-0" style="width: 44px; height: 56px; background-color: #f5f2ed;">
+              <div class="d-flex align-items-center gap-3 flex-grow-1" style="min-width: 0;">
+                <div class="rounded-2 overflow-hidden border flex-shrink-0" style="width: 48px; height: 60px; background-color: #f5f2ed;">
                   <img :src="item.image" class="w-100 h-100 object-fit-cover" />
                 </div>
-                <div class="min-w-0">
-                  <strong class="text-dark d-block text-truncate" style="max-width: 165px;">{{ item.name }}</strong>
-                  <span class="text-muted font-monospace" style="font-size: 11px;">{{ item.color }} / {{ item.size }} × {{ item.quantity }}</span>
+                <div class="flex-grow-1" style="min-width: 0; overflow: hidden;">
+                  <strong class="text-dark d-block text-truncate mb-1" :title="item.name">{{ item.name }}</strong>
+                  <span class="text-muted font-monospace d-block text-truncate" style="font-size: 11px;">{{ item.color }} / {{ item.size }} × {{ item.quantity }}</span>
                 </div>
               </div>
 
-              <div class="d-flex align-items-center gap-2.5 flex-shrink-0">
-                <span class="font-monospace fw-bold text-dark">
+              <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                <span class="font-monospace fw-bold text-dark text-nowrap">
                   NT$ {{ (item.price * item.quantity).toLocaleString() }}
                 </span>
                 <button
                   type="button"
                   class="btn btn-outline-secondary btn-sm rounded-circle p-0 d-inline-flex align-items-center justify-content-center"
-                  style="width: 22px; height: 22px; font-size: 13px; line-height: 1;"
+                  style="width: 24px; height: 24px; font-size: 13px; line-height: 1;"
                   title="從本次結帳移除"
                   @click="removeCheckoutItem(item.cartItemId)"
                 >
@@ -271,15 +271,15 @@
 
           <div v-else class="text-center py-4 text-muted small mb-4">
             尚未勾選任何結帳商品，請返回購物車重新勾選！
-            <div class="mt-2">
-              <router-link to="/category" class="btn btn-outline-dark btn-sm rounded-pill px-3">前往選購商品</router-link>
+            <div class="mt-3">
+              <router-link to="/category" class="btn btn-outline-dark btn-sm rounded-pill px-4">前往選購商品</router-link>
             </div>
           </div>
 
-          <div v-if="checkoutItems.length > 0" class="p-3 bg-light rounded-3 border mb-4 d-flex flex-column gap-3 small font-monospace">
+          <div v-if="checkoutItems.length > 0" class="p-3 p-sm-4 bg-light rounded-4 border mb-4 d-flex flex-column gap-3 small font-monospace">
             <div>
-              <label class="form-label text-dark fw-bold mb-1" style="font-size: 11.5px;">選擇或輸入優惠券</label>
-              <div class="d-flex gap-1.5 mb-2">
+              <label class="form-label text-dark fw-bold mb-2" style="font-size: 11.5px;">選擇或輸入優惠券</label>
+              <div class="d-flex gap-2 mb-2">
                 <select v-model="selectedCouponId" class="form-select form-select-sm font-monospace" @change="applyCoupon">
                   <option value="">-- 請選擇可用優惠券 --</option>
                   <option
@@ -310,20 +310,20 @@
                 </button>
               </div>
 
-              <div v-if="appliedCoupon" class="text-success mt-1.5" style="font-size: 10.5px;">
+              <div v-if="appliedCoupon" class="text-success mt-2" style="font-size: 11px;">
                 ✓ 已套用【{{ appliedCoupon.title }}】，折抵 NT$ {{ couponDiscountAmount.toLocaleString() }}
               </div>
             </div>
 
-            <div class="pt-2 border-top">
-              <div class="d-flex justify-content-between align-items-center mb-1">
+            <div class="pt-3 border-top">
+              <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
                 <label class="form-label text-dark fw-bold mb-0" style="font-size: 11.5px;">
                   紅利點數 (可用 {{ currentUserPoints }} 點 · 上限 {{ pointsMaxPercent }}%)
                 </label>
                 <button
                   type="button"
                   class="btn btn-link btn-sm p-0 text-decoration-none font-monospace"
-                  style="font-size: 10.5px;"
+                  style="font-size: 11px;"
                   :disabled="maxUsablePoints === 0"
                   @click="useMaxPoints"
                 >
@@ -343,7 +343,7 @@
                 />
                 <span class="input-group-text font-monospace bg-white">點 (100點折$10)</span>
               </div>
-              <div v-if="pointsEligibleCategories !== null" class="text-muted mt-1" style="font-size: 10.5px;">
+              <div v-if="pointsEligibleCategories !== null" class="text-muted mt-2" style="font-size: 11px;">
                 <template v-if="pointsEligibleCategories.length === 0 || pointsMaxPercent === 0">
                   目前未開放紅利點數折抵
                 </template>
@@ -357,32 +357,32 @@
             </div>
           </div>
 
-          <div class="d-flex flex-column gap-2 small font-monospace pt-2 border-top">
-            <div class="d-flex justify-content-between">
+          <div class="d-flex flex-column gap-2 small font-monospace pt-3 border-top">
+            <div class="d-flex justify-content-between align-items-baseline gap-2">
               <span class="text-muted">已選商品小計</span>
-              <span class="text-dark">NT$ {{ cartStore.totalPrice.toLocaleString() }}</span>
+              <span class="text-dark text-nowrap">NT$ {{ cartStore.totalPrice.toLocaleString() }}</span>
             </div>
-            <div v-if="couponDiscountAmount > 0" class="d-flex justify-content-between text-success">
+            <div v-if="couponDiscountAmount > 0" class="d-flex justify-content-between align-items-baseline gap-2 text-success">
               <span>優惠券折抵</span>
-              <span>- NT$ {{ couponDiscountAmount.toLocaleString() }}</span>
+              <span class="text-nowrap">- NT$ {{ couponDiscountAmount.toLocaleString() }}</span>
             </div>
-            <div v-if="pointsDiscountAmount > 0" class="d-flex justify-content-between text-success">
+            <div v-if="pointsDiscountAmount > 0" class="d-flex justify-content-between align-items-baseline gap-2 text-success">
               <span>紅利點數折抵 ({{ effectivePointsUsed.toLocaleString() }} 點)</span>
-              <span>- NT$ {{ pointsDiscountAmount.toLocaleString() }}</span>
+              <span class="text-nowrap">- NT$ {{ pointsDiscountAmount.toLocaleString() }}</span>
             </div>
-            <div class="d-flex justify-content-between">
+            <div class="d-flex justify-content-between align-items-baseline flex-wrap gap-1">
               <span class="text-muted">物流運費 ({{ form.shippingMethod === 'CVS' ? `${form.logisticsSubType} 純取貨` : '黑貓宅配' }})</span>
-              <span v-if="isFreeShippingQualified" class="text-success fw-bold">
+              <span v-if="isFreeShippingQualified" class="text-success fw-bold text-end ms-auto">
                 NT$ 0 (滿 ${{ freeShippingThreshold.toLocaleString() }} 免運)
               </span>
-              <span v-else class="text-dark">NT$ {{ shippingFee }}</span>
+              <span v-else class="text-dark text-end ms-auto">NT$ {{ shippingFee }}</span>
             </div>
-            <div v-if="freeShippingEnabled && !isFreeShippingQualified" class="text-end text-muted" style="font-size: 10.5px;">
+            <div v-if="freeShippingEnabled && !isFreeShippingQualified" class="text-end text-muted" style="font-size: 11px;">
               再消費 NT$ {{ freeShippingRemaining.toLocaleString() }} 即享免運優惠
             </div>
-            <div class="d-flex justify-content-between fs-6 fw-bold text-dark pt-2 border-top">
+            <div class="d-flex justify-content-between align-items-baseline gap-2 fs-6 fw-bold text-dark pt-3 mt-1 border-top">
               <span>實付總金額</span>
-              <span class="text-primary fs-5">NT$ {{ finalTotalAmount.toLocaleString() }}</span>
+              <span class="text-primary fs-5 text-nowrap">NT$ {{ finalTotalAmount.toLocaleString() }}</span>
             </div>
           </div>
 
@@ -402,7 +402,6 @@
     </div>
   </main>
 </template>
-
 <script setup>
 import { reactive, ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -1052,5 +1051,15 @@ const submitOrder = async () => {
 .saved-address-option:hover {
   border-color: #2d2621 !important;
   background-color: #fcfaf7 !important;
+}
+@media (max-width: 575.98px) {
+  .cvs-map-btn {
+    width: 100%;
+  }
+}
+@media (max-width: 991.98px) {
+  .checkout-main {
+    padding-bottom: 5.5rem !important;
+  }
 }
 </style>
