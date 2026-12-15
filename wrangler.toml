@@ -13,3 +13,7 @@ run_worker_first = ["/api/*", "/sitemap.xml", "/product/*"]
 [[hyperdrive]]
 binding = "HYPERDRIVE"
 id = "4db0e474c7bd4270ad9b77a99a8633a2"
+
+[observability.logs]
+enabled = false
+invocation_logs = true
