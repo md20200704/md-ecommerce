@@ -318,11 +318,42 @@ watch(
     if (subCat && subCat !== 'ALL') params.set('sub', subCat)
     const qs = params.toString()
 
+    const canonicalPath = qs ? `/category?${qs}` : '/category'
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://md-ecommerce.md20200704.workers.dev'
+    const breadcrumbItems = [
+      { '@type': 'ListItem', position: 1, name: '首頁', item: `${origin}/` },
+      { '@type': 'ListItem', position: 2, name: mainCat || '韓系女裝全系列', item: `${origin}/category${mainCat ? `?cat=${encodeURIComponent(mainCat)}` : ''}` }
+    ]
+    if (mainCat && subCat && subCat !== 'ALL') {
+      breadcrumbItems.push({
+        '@type': 'ListItem',
+        position: 3,
+        name: subCat,
+        item: `${origin}${canonicalPath}`
+      })
+    }
+
     updatePageSeo({
-      title: `${label} | M & D 品牌選物`,
-      description: `瀏覽 M & D 品牌選物「${label}」精選清單，目前共 ${count} 件現貨商品，支援超商取貨與 LINE Pay 線上付款。`,
-      canonicalPath: qs ? `/category?${qs}` : '/category',
-      image: displayedProducts.value[0]?.image || '/logo.jpg'
+      title: `${label}｜正韓女裝・韓系質感穿搭 | M & D 品牌選物`,
+      description: `精選韓系女裝「${label}」共 ${count} 款正韓質感單品，顯瘦修身剪裁與日常百搭設計，支援 7-11／全家超商取貨與 LINE Pay 付款。`,
+      keywords: `${mainCat || '韓系女裝'},${subCat && subCat !== 'ALL' ? subCat + ',' : ''}正韓服飾,女生穿搭,韓系顯瘦穿搭,M&D品牌選物`,
+      canonicalPath,
+      image: displayedProducts.value[0]?.image || '/logo.jpg',
+      imageAlt: `${label} - M & D 正韓女裝`,
+      jsonLd: [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'CollectionPage',
+          name: `${label} | M & D 品牌選物`,
+          url: `${origin}${canonicalPath}`,
+          description: `正韓女裝「${label}」精選服飾清單，共 ${count} 件商品`
+        },
+        {
+          '@context': 'https://schema.org',
+          '@type': 'BreadcrumbList',
+          itemListElement: breadcrumbItems
+        }
+      ]
     })
   },
   { immediate: true }

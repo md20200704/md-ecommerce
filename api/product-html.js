@@ -48,9 +48,11 @@ export default async function handler(req, res) {
     return res.status(405).send('Method Not Allowed')
   }
 
-  const proto = req.headers['x-forwarded-proto'] || 'https'
-  const host = req.headers.host || 'localhost:3000'
-  const baseUrl = `${proto}://${host}`
+  const rawProto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim().toLowerCase()
+  const proto = rawProto === 'http' ? 'http' : 'https'
+  const rawHost = String(req.headers.host || '').split(',')[0].trim()
+  const host = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(rawHost) ? rawHost : 'md-ecommerce.md20200704.workers.dev'
+  const baseUrl = (process.env.APP_BASE_URL || `${proto}://${host}`).replace(/\/+$/, '')
 
   try {
     let html = await getBaseHtml(baseUrl, req)
@@ -116,8 +118,8 @@ export default async function handler(req, res) {
       .replace(/\s+/g, ' ')
       .trim()
 
-    const pageTitle = `${prod.name} - ${prod.category} | M & D 品牌選物`
-    const metaDesc = `${prod.name}｜售價 NT$ ${price.toLocaleString()}。${plainDesc}`.slice(0, 160)
+    const pageTitle = `${prod.name}｜${prod.category}・正韓女裝 | M & D 品牌選物`
+    const metaDesc = `${prod.name}（${prod.category}）售價 NT$ ${price.toLocaleString()}｜正韓質感女裝，${plainDesc}`.slice(0, 160)
 
     const productSchema = {
       '@context': 'https://schema.org',
@@ -149,7 +151,16 @@ export default async function handler(req, res) {
       }
     }
 
-    const safeJsonLd = JSON.stringify(productSchema).replace(/</g, '\\u003c')
+    const breadcrumbSchema = {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: '首頁', item: `${baseUrl}/` },
+        { '@type': 'ListItem', position: 2, name: prod.category || '韓系女裝', item: `${baseUrl}/category?cat=${encodeURIComponent(prod.category || '')}` },
+        { '@type': 'ListItem', position: 3, name: prod.name, item: canonicalUrl }
+      ]
+    }
+    const safeJsonLd = JSON.stringify([productSchema, breadcrumbSchema]).replace(/</g, '\\u003c')
 
     html = html
       .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(pageTitle)}</title>`)

@@ -12,9 +12,9 @@ export const router = createRouter({
       name: 'home',
       component: HomeView,
       meta: {
-        title: 'M & D | 品牌選物',
+        title: 'M & D 品牌選物｜正韓女裝・韓系質感穿搭・顯瘦日常服飾',
         description:
-          'M & D 品牌選物｜嚴選正韓設計服飾、質感配件與日常穿搭單品，提供快速超商取貨、LINE Pay 線上付款與會員專屬 VIP 紅利回饋。'
+          'M & D 品牌選物專為台灣女生打造的韓系女裝選品店，嚴選正韓設計上衣、氣質洋裝、顯瘦寬褲與日常質感配件，支援超商取貨與 LINE Pay 線上付款。'
       }
     },
     {
@@ -22,7 +22,8 @@ export const router = createRouter({
       name: 'Category',
       component: () => import('../views/CategoryView.vue'),
       meta: {
-        title: '精選商品分類 | M & D 品牌選物'
+        title: '韓系女裝分類選購｜正韓上衣・洋裝・寬褲 | M & D 品牌選物',
+        description: '探索 M & D 品牌選物正韓女裝全系列分類，精選韓系顯瘦上衣、溫柔氣質洋裝、高腰寬褲、針織外套與日常穿搭配件。'
       }
     },
     {
@@ -30,7 +31,7 @@ export const router = createRouter({
       name: 'product-detail',
       component: () => import('../views/ProductDetailView.vue'),
       meta: {
-        title: '商品詳情 | M & D 品牌選物'
+        title: '正韓女裝單品詳情 | M & D 品牌選物'
       }
     },
     {

@@ -32,9 +32,37 @@ const USER_PROFILE_COLUMNS = `
   points, order_count, abandon_count, risk_status, notes
 `
 
+function getAllowedOrigins(req) {
+  const allowed = new Set([
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:4173',
+    'http://localhost:8787',
+    'https://md-ecommerce.md20200704.workers.dev'
+  ])
+
+  const appBase = (process.env.APP_BASE_URL || '').trim()
+  if (appBase) {
+    try {
+      allowed.add(new URL(appBase).origin)
+    } catch {}
+  }
+
+  const host = (req.headers?.host || '').trim()
+  if (host && /^[a-zA-Z0-9.-]+(:\d+)?$/.test(host)) {
+    const proto = host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https'
+    allowed.add(`${proto}://${host}`)
+  }
+
+  return allowed
+}
+
 function handleCors(req, res) {
-  const origin = req.headers?.origin || '*'
-  res.setHeader('Access-Control-Allow-Origin', origin)
+  const reqOrigin = (req.headers?.origin || '').trim()
+  const allowed = getAllowedOrigins(req)
+  if (reqOrigin && allowed.has(reqOrigin)) {
+    res.setHeader('Access-Control-Allow-Origin', reqOrigin)
+  }
   res.setHeader('Vary', 'Origin')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With')
@@ -519,7 +547,6 @@ export default async function handler(req, res) {
 
         const { password_hash: _omitHash, ...safeUserRow } = userRow
         const token = signToken(safeUserRow)
-
         const vipResolved = resolveVipTierCycleState(safeUserRow, tiersRows)
         safeUserRow.vip_tier_id = vipResolved.vipTierId
         safeUserRow.cycle_spent = vipResolved.cycleSpent

@@ -7,7 +7,12 @@ export default async function handler(req, res) {
 
     // GET：讀取全部商品（含多圖、SKU 明細）與評價
     if (req.method === 'GET') {
-      res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=120, stale-while-revalidate=300')
+      const isAdminUser = authUser?.role === 'ADMIN'
+      if (isAdminUser) {
+        res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate')
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=120, stale-while-revalidate=300')
+      }
 
       const runGetQueries = () => Promise.all([
         query(`SELECT id, name, category, season_type, subcategory, price, original_price, cost, sales_count, tag, cover_image, description, is_published, is_hot_ranking, is_seasonal_new, featured_order FROM products ORDER BY featured_order ASC, id DESC`),
@@ -53,7 +58,7 @@ export default async function handler(req, res) {
         subcategory: p.subcategory || '',
         price: Number(p.price),
         originalPrice: p.original_price != null ? Number(p.original_price) : Number(p.price),
-        cost: Number(p.cost),
+        ...(isAdminUser ? { cost: Number(p.cost) } : {}),
         salesCount: Number(p.sales_count || 0),
         tag: p.tag || '',
         image: p.cover_image || '',
@@ -86,18 +91,41 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       if (action === 'add-review') {
         if (!authUser) return res.status(401).json({ success: false, message: '請先登入會員再發表評價' })
-        const { orderId, productId, userName, rating, content, images = [] } = req.body
+        const { orderId, productId, userName, rating, content, images = [] } = req.body || {}
+        const numericProductId = Number(productId)
+        if (!Number.isInteger(numericProductId) || numericProductId <= 0) {
+          return res.status(400).json({ success: false, message: '無效的商品編號' })
+        }
+        const safeRating = Math.min(5, Math.max(1, Math.round(Number(rating) || 5)))
+        const safeContent = String(content || '').trim().slice(0, 1000)
+        if (!safeContent) {
+          return res.status(400).json({ success: false, message: '請填寫商品評價內容' })
+        }
+        const safeImages = Array.isArray(images)
+          ? images.filter(u => typeof u === 'string' && u.trim()).slice(0, 6)
+          : []
         const revId = 'REV-' + Date.now().toString().slice(-6)
         await withTransaction(async (client) => {
+          let verifiedOrderId = null
+          if (orderId) {
+            const ownOrder = await client.query(
+              `SELECT id FROM orders WHERE id = $1 AND user_id = $2 LIMIT 1`,
+              [String(orderId), authUser.id]
+            )
+            if (ownOrder.rows.length === 0) {
+              throw Object.assign(new Error('無權對此訂單發表評價'), { statusCode: 403 })
+            }
+            verifiedOrderId = ownOrder.rows[0].id
+          }
           await client.query(
             `INSERT INTO product_reviews (id, order_id, product_id, user_id, user_name, rating, content, images_json)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
-            [revId, orderId || null, Number(productId), authUser?.id || null, userName || authUser?.name || '認證會員', Number(rating || 5), content, JSON.stringify(images)]
+            [revId, verifiedOrderId, numericProductId, authUser.id, String(userName || authUser.name || '認證會員').slice(0, 50), safeRating, safeContent, JSON.stringify(safeImages)]
           )
-          if (orderId) {
+          if (verifiedOrderId) {
             await client.query(
               `UPDATE order_items SET reviewed = TRUE WHERE order_id = $1 AND product_id = $2`,
-              [orderId, Number(productId)]
+              [verifiedOrderId, numericProductId]
             )
           }
         })
@@ -255,6 +283,6 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ success: false, message: 'Method Not Allowed' })
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message })
+    return res.status(err?.statusCode || 500).json({ success: false, message: err.message })
   }
 }

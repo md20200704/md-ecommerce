@@ -7,4 +7,4 @@ Disallow: /profile
 Disallow: /order-success
 Disallow: /api/
 
-Sitemap: https://md-ecommerce-psi.vercel.app/
+Sitemap: https://md-ecommerce.md20200704.workers.dev/sitemap.xml

@@ -1,7 +1,15 @@
 import { query, verifyAuth } from './_lib/db.js'
 
+function parseSafeQty(val, fallback = 1) {
+  const num = Math.floor(Number(val))
+  if (!Number.isFinite(num) || num < 1) return fallback
+  return Math.min(99, num)
+}
+
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+
     const authUser = verifyAuth(req)
     if (!authUser) {
       return res.status(401).json({ success: false, message: '請先登入會員' })
@@ -37,35 +45,52 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      const { productId, skuId, color, size, quantity = 1 } = req.body
-      const cartItemId = `${productId}-${color}-${size}`
+      const { productId, skuId, color = '', size = '', quantity = 1 } = req.body || {}
+      const numericProductId = Number(productId)
+      if (!Number.isInteger(numericProductId) || numericProductId <= 0) {
+        return res.status(400).json({ success: false, message: '無效的商品編號' })
+      }
+      const cleanColor = String(color || '').trim().slice(0, 60)
+      const cleanSize = String(size || '').trim().slice(0, 60)
+      const safeQty = parseSafeQty(quantity, 1)
+      const cartItemId = `${numericProductId}-${cleanColor}-${cleanSize}`
+
       await query(
         `INSERT INTO cart_items (cart_item_id, user_id, product_id, sku_id, color, size, quantity, selected)
          VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
          ON CONFLICT (user_id, cart_item_id) DO UPDATE
-         SET quantity = cart_items.quantity + EXCLUDED.quantity, selected = TRUE`,
-        [cartItemId, authUser.id, Number(productId), skuId || null, color, size, Math.max(1, Number(quantity))]
+         SET quantity = LEAST(99, cart_items.quantity + EXCLUDED.quantity), selected = TRUE`,
+        [cartItemId, authUser.id, numericProductId, skuId ? String(skuId).slice(0, 64) : null, cleanColor, cleanSize, safeQty]
       )
       return res.status(200).json({ success: true })
     }
 
     if (req.method === 'PUT') {
-      const { cartItemId, quantity, selected, selectAll } = req.body
+      const { cartItemId, quantity, selected, selectAll } = req.body || {}
       if (typeof selectAll === 'boolean') {
         await query(`UPDATE cart_items SET selected = $2 WHERE user_id = $1`, [authUser.id, selectAll])
       } else {
+        const cleanCartItemId = String(cartItemId || '').trim().slice(0, 140)
+        if (!cleanCartItemId) {
+          return res.status(400).json({ success: false, message: '缺少購物車項目編號' })
+        }
+        const nextQty = quantity !== undefined && quantity !== null ? parseSafeQty(quantity, 1) : null
+        const nextSelected = typeof selected === 'boolean' ? selected : null
         await query(
           `UPDATE cart_items
            SET quantity = COALESCE($3, quantity), selected = COALESCE($4, selected)
            WHERE user_id = $1 AND cart_item_id = $2`,
-          [authUser.id, cartItemId, quantity ?? null, selected ?? null]
+          [authUser.id, cleanCartItemId, nextQty, nextSelected]
         )
       }
       return res.status(200).json({ success: true })
     }
 
     if (req.method === 'DELETE') {
-      const cartItemId = req.query.cartItemId || req.body?.cartItemId
+      const cartItemId = String(req.query.cartItemId || req.body?.cartItemId || '').trim().slice(0, 140)
+      if (!cartItemId) {
+        return res.status(400).json({ success: false, message: '缺少購物車項目編號' })
+      }
       await query(`DELETE FROM cart_items WHERE user_id = $1 AND cart_item_id = $2`, [authUser.id, cartItemId])
       return res.status(200).json({ success: true })
     }

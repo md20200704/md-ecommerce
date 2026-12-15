@@ -90,6 +90,7 @@ export default {
         request.method === 'GET' &&
         EDGE_CACHEABLE_GET_ROUTES.has(normalized) &&
         !url.search &&
+        !request.headers.get('authorization') &&
         typeof caches !== 'undefined' &&
         Boolean(caches.default)
 

@@ -110,7 +110,8 @@ export function getPublicOrigin(req) {
     return process.env.APP_BASE_URL.replace(/\/+$/, '')
   }
   const proto = req.headers['x-forwarded-proto'] || (req.socket?.encrypted ? 'https' : 'http')
-  const host = req.headers['x-forwarded-host'] || req.headers.host || 'md-ecommerce-psi.vercel.app'
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim()
+  const host = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(rawHost) ? rawHost : 'md-ecommerce.md20200704.workers.dev'
   return `${proto}://${host}`
 }
 

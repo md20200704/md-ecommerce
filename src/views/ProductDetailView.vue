@@ -608,13 +608,25 @@ watch(
       }
     }
 
+    const breadcrumbSchema = {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: '首頁', item: `${origin}/` },
+        { '@type': 'ListItem', position: 2, name: prod.category || '韓系女裝', item: `${origin}/category?cat=${encodeURIComponent(prod.category || '')}` },
+        { '@type': 'ListItem', position: 3, name: prod.name, item: fullUrl }
+      ]
+    }
+
     updatePageSeo({
-      title: `${prod.name} - ${prod.category} | M & D 品牌選物`,
-      description: `${prod.name}｜售價 NT$ ${price.toLocaleString()}。${descText}`,
+      title: `${prod.name}｜${prod.category}・正韓女裝 | M & D 品牌選物`,
+      description: `${prod.name}（${prod.category}）售價 NT$ ${price.toLocaleString()}｜正韓質感女裝設計，${descText}`,
+      keywords: `${prod.name},${prod.category},${prod.subcategory ? prod.subcategory + ',' : ''}韓系女裝,正韓服飾,女生穿搭,M&D品牌選物`,
       canonicalPath,
       image: imgs[0] || prod.image || '/logo.jpg',
+      imageAlt: `${prod.name} - M & D 正韓女裝`,
       type: 'product',
-      jsonLd: productSchema
+      jsonLd: [productSchema, breadcrumbSchema]
     })
   },
   { immediate: true }

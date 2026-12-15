@@ -16,7 +16,8 @@ function getAllowedOrigins(req) {
     'http://localhost:5173',
     'http://127.0.0.1:5173',
     'http://localhost:4173',
-    'http://localhost:8787'
+    'http://localhost:8787',
+    'https://md-ecommerce.md20200704.workers.dev'
   ])
 
   const appBase = (process.env.APP_BASE_URL || '').trim()

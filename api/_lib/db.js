@@ -93,7 +93,7 @@ export function signToken(user) {
   return jwt.sign(
     { id: user.id, email: user.email, role: user.role, name: user.name },
     getJwtSecret(),
-    { expiresIn: SESSION_TTL }
+    { expiresIn: SESSION_TTL, algorithm: 'HS256' }
   )
 }
 
@@ -102,7 +102,7 @@ export function verifyAuth(req) {
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null
   if (!token) return null
   try {
-    return jwt.verify(token, getJwtSecret())
+    return jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] })
   } catch {
     return null
   }
