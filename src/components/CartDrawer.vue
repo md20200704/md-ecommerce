@@ -30,7 +30,7 @@
             </label>
           </div>
           <span class="text-muted font-monospace d-none d-sm-inline" style="font-size: 11px;">
-            勾選後將列入結帳計算
+            點擊商品卡片即可勾選
           </span>
           <span class="text-muted font-monospace d-inline d-sm-none" style="font-size: 11px;">
             ← 左滑商品可刪除
@@ -66,9 +66,9 @@
                 @touchmove="onTouchMove(item.cartItemId, $event)"
                 @touchend="onTouchEnd(item.cartItemId)"
                 @touchcancel="onTouchEnd(item.cartItemId)"
-                @click="onCardClick(item.cartItemId)"
+                @click="onCardClick(item)"
               >
-                <div class="form-check m-0 flex-shrink-0">
+                <div class="form-check m-0 flex-shrink-0" @click.stop>
                   <input
                     type="checkbox"
                     class="form-check-input"
@@ -92,7 +92,7 @@
                       NT$ {{ (cartStore.getLiveUnitPrice(item) * item.quantity).toLocaleString() }}
                     </span>
 
-                    <div class="d-flex align-items-center gap-2 border rounded-pill px-2 py-1 bg-light flex-shrink-0">
+                    <div class="d-flex align-items-center gap-2 border rounded-pill px-2 py-1 bg-light flex-shrink-0" @click.stop>
                       <button type="button" class="btn btn-link p-0 text-dark text-decoration-none fw-bold qty-btn" @click="decreaseQty(item)">-</button>
                       <span class="font-monospace small px-1 fw-bold">{{ item.quantity }}</span>
                       <button type="button" class="btn btn-link p-0 text-dark text-decoration-none fw-bold qty-btn" @click="increaseQty(item)">+</button>
@@ -105,7 +105,7 @@
                   class="btn btn-link text-muted p-1 text-decoration-none flex-shrink-0 d-none d-sm-inline-flex align-items-center justify-content-center"
                   style="font-size: 18px;"
                   title="移除商品"
-                  @click="handleDeleteItem(item.cartItemId)"
+                  @click.stop="handleDeleteItem(item.cartItemId)"
                 >
                   ×
                 </button>
@@ -177,6 +177,7 @@ const allSelectedProxy = computed({
 
 // 左滑刪除手勢狀態
 const openSwipeId = ref(null)
+const lastSwipeAt = ref(0)
 const swipeState = reactive({
   activeId: null,
   startX: 0,
@@ -237,6 +238,7 @@ const onTouchEnd = (cartItemId) => {
   if (swipeState.activeId !== cartItemId) return
   if (swipeState.isSwiping) {
     openSwipeId.value = swipeState.currentOffset <= -(SWIPE_ACTION_WIDTH / 2) ? cartItemId : null
+    lastSwipeAt.value = Date.now()
   }
   swipeState.activeId = null
   swipeState.isSwiping = false
@@ -244,10 +246,17 @@ const onTouchEnd = (cartItemId) => {
   swipeState.currentOffset = 0
 }
 
-const onCardClick = (cartItemId) => {
-  if (openSwipeId.value === cartItemId) {
+const onCardClick = (item) => {
+  if (Date.now() - lastSwipeAt.value < 250) return
+  if (openSwipeId.value === item.cartItemId) {
+    openSwipeId.value = null
+    return
+  }
+  if (openSwipeId.value) {
     openSwipeId.value = null
   }
+  item.selected = !item.selected
+  onToggleItem(item)
 }
 
 const handleDeleteItem = (cartItemId) => {
@@ -339,6 +348,8 @@ const goToCheckout = () => {
   border-color: #e8e2da !important;
   transition: transform 0.22s ease, border-color 0.2s ease, background-color 0.2s ease;
   touch-action: pan-y;
+  cursor: pointer;
+  user-select: none;
 }
 
 .cart-item-card.is-swiping {
