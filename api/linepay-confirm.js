@@ -1,44 +1,75 @@
 import crypto from 'crypto'
-import { query, withTransaction, getClientIp, writeAuditLog, getCleanLinePaySite, consumeUserPoints } from './_lib/db.js'
+import { query, withTransaction, verifyAuth, getClientIp, writeAuditLog, getCleanLinePaySite, consumeUserPoints } from './_lib/db.js'
+import { enforceRateLimit } from './_lib/rateLimit.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, message: 'Method Not Allowed' })
   }
 
-  const CHANNEL_ID = process.env.LINE_PAY_CHANNEL_ID
-  const CHANNEL_SECRET = process.env.LINE_PAY_CHANNEL_SECRET
+  if (!enforceRateLimit(req, res, {
+    bucket: 'linepay-confirm',
+    windowMs: 60 * 1000,
+    max: 10,
+    message: '付款確認請求過於頻繁，請稍後再試'
+  })) {
+    return
+  }
+
+  const CHANNEL_ID = String(process.env.LINE_PAY_CHANNEL_ID || '').trim()
+  const CHANNEL_SECRET = String(process.env.LINE_PAY_CHANNEL_SECRET || '').trim()
   const LINE_PAY_SITE = getCleanLinePaySite()
 
+  if (!CHANNEL_ID || !CHANNEL_SECRET) {
+    return res.status(500).json({
+      success: false,
+      message: '尚未設定 LINE_PAY_CHANNEL_ID 或 LINE_PAY_CHANNEL_SECRET 環境變數'
+    })
+  }
+
   try {
+    const authUser = verifyAuth(req)
     const { transactionId, amount, orderId } = req.body || {}
     const parsedAmount = Math.round(Number(amount))
-    if (!transactionId || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    const cleanTransactionId = String(transactionId || '').trim()
+    if (!cleanTransactionId || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       return res.status(400).json({ success: false, message: '缺少 transactionId 或金額格式錯誤' })
     }
 
-    // 1. 呼叫 LINE Pay 確認扣款前，先從資料庫驗證訂單存在、尚未付款且金額完全一致
+    // 1. 驗證 transactionId 與訂單編號確實存在且互相對應
     let lookupOrderId = orderId ? String(orderId).trim() : ''
-    if (!lookupOrderId) {
-      const txRes = await query(
-        `SELECT order_id FROM payment_transactions WHERE transaction_id = $1 LIMIT 1`,
-        [String(transactionId)]
-      )
-      lookupOrderId = txRes.rows[0]?.order_id || ''
+    const txRes = await query(
+      `SELECT order_id, status FROM payment_transactions WHERE transaction_id = $1 AND provider IN ('LINE_PAY', 'LINEPAY') LIMIT 1`,
+      [cleanTransactionId]
+    )
+    const txRow = txRes.rows[0]
+    if (!txRow) {
+      return res.status(400).json({ success: false, message: '查無此交易序號，拒絕確認付款' })
     }
-
-    if (!lookupOrderId) {
-      return res.status(400).json({ success: false, message: '無法對應訂單編號，拒絕確認付款' })
+    if (lookupOrderId && String(txRow.order_id) !== lookupOrderId) {
+      return res.status(403).json({ success: false, message: '交易序號與訂單編號不相符' })
     }
+    lookupOrderId = txRow.order_id
 
     const preOrderRes = await query(
-      `SELECT order_id, total_amount, payment_status FROM orders WHERE order_id = $1 LIMIT 1`,
+      `SELECT order_id, user_id, email, total_amount, payment_status FROM orders WHERE order_id = $1 LIMIT 1`,
       [lookupOrderId]
     )
     const preOrder = preOrderRes.rows[0]
     if (!preOrder) {
       return res.status(404).json({ success: false, message: '找不到對應訂單' })
     }
+
+    // 若已登入，且訂單屬於特定會員，強制檢查擁有權
+    if (authUser && preOrder.user_id) {
+      const isAdmin = authUser.role === 'ADMIN'
+      const sameUserId = String(preOrder.user_id) === String(authUser.id)
+      const sameEmail = Boolean(preOrder.email && authUser.email && String(preOrder.email).toLowerCase() === String(authUser.email).toLowerCase())
+      if (!isAdmin && !sameUserId && !sameEmail) {
+        return res.status(403).json({ success: false, message: '無權限確認此訂單付款' })
+      }
+    }
+
     if (preOrder.payment_status === 'PAID') {
       return res.status(409).json({ success: false, message: '此訂單已完成付款，請勿重複確認' })
     }
@@ -48,7 +79,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, message: '付款金額與訂單應付金額不符' })
     }
 
-    const uri = `/v3/payments/${encodeURIComponent(String(transactionId))}/confirm`
+    const uri = `/v3/payments/${encodeURIComponent(cleanTransactionId)}/confirm`
     const nonce = crypto.randomUUID()
     const bodyString = JSON.stringify({
       amount: expectedAmount,
@@ -102,7 +133,7 @@ export default async function handler(req, res) {
           `UPDATE payment_transactions
            SET status = 'CONFIRMED', return_code = $2, return_message = $3, raw_response = $4::jsonb
            WHERE transaction_id = $1`,
-          [String(transactionId), data.returnCode, data.returnMessage, JSON.stringify(data)]
+          [cleanTransactionId, data.returnCode, data.returnMessage, JSON.stringify(data)]
         )
 
         const itemsRes = await client.query(`SELECT * FROM order_items WHERE order_id = $1`, [targetOrderId])
@@ -155,7 +186,7 @@ export default async function handler(req, res) {
           ip: getClientIp(req),
           action: 'LINE Pay 付款完成',
           target: targetOrderId,
-          details: `訂單 #${targetOrderId} 扣款完成（序號：${transactionId}），實付 NT$ ${ord.total_amount}`
+          details: `訂單 #${targetOrderId} 扣款完成（序號：${cleanTransactionId}），實付 NT$ ${ord.total_amount}`
         })
       })
     }

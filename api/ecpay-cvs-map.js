@@ -1,8 +1,18 @@
 import { getEcpayLogisticsConfig, getPublicOrigin } from './_lib/ecpay.js'
+import { enforceRateLimit, resolveSafeOrigin } from './_lib/rateLimit.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST' && req.method !== 'GET') {
     return res.status(405).json({ success: false, message: 'Method Not Allowed' })
+  }
+
+  if (!enforceRateLimit(req, res, {
+    bucket: 'ecpay-cvs-map',
+    windowMs: 60 * 1000,
+    max: 20,
+    message: '超商電子地圖查詢過於頻繁，請稍後再試'
+  })) {
+    return
   }
 
   try {
@@ -16,10 +26,7 @@ export default async function handler(req, res) {
       ? (logistics.mode === 'B2C' ? 'FAMI' : 'FAMIC2C')
       : (logistics.mode === 'B2C' ? 'UNIMART' : 'UNIMARTC2C')
 
-    const rawOrigin = String(body.originUrl || '').trim()
-    const origin = /^https?:\/\//i.test(rawOrigin)
-      ? rawOrigin.replace(/\/+$/, '')
-      : getPublicOrigin(req)
+    const origin = resolveSafeOrigin(body.originUrl, getPublicOrigin(req))
 
     const merchantTradeNo = 'MAP' + Date.now().toString().slice(-10) + Math.floor(10 + Math.random() * 90)
     const device = String(body.device || '0') === '1' ? '1' : '0'

@@ -1,9 +1,19 @@
 import crypto from 'crypto'
 import { withTransaction, verifyAuth, getCleanLinePaySite, getStoreSettings, ensureProductsSeasonColumn, getClientIp, writeAuditLog } from './_lib/db.js'
+import { enforceRateLimit, resolveSafeOrigin } from './_lib/rateLimit.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, message: 'Method Not Allowed' })
+  }
+
+  if (!enforceRateLimit(req, res, {
+    bucket: 'linepay-request',
+    windowMs: 60 * 1000,
+    max: 10,
+    message: '建立付款請求過於頻繁，請稍後再試'
+  })) {
+    return
   }
 
   const CHANNEL_ID = process.env.LINE_PAY_CHANNEL_ID
@@ -28,6 +38,8 @@ export default async function handler(req, res) {
       originUrl,
       orderDraft
     } = req.body || {}
+
+    const safeOriginUrl = resolveSafeOrigin(originUrl, 'https://md-ecommerce.md20200704.workers.dev')
 
     let finalOrderId = clientOrderId || 'MD-' + Date.now()
     let linePayOrderId = finalOrderId
@@ -436,8 +448,8 @@ export default async function handler(req, res) {
     }
 
     const cancelUrl = returnTo === 'profile'
-      ? `${originUrl}/profile?canceled=1`
-      : `${originUrl}/checkout?canceled=1`
+      ? `${safeOriginUrl}/profile?canceled=1`
+      : `${safeOriginUrl}/checkout?canceled=1`
 
     const uri = '/v3/payments/request'
     const nonce = crypto.randomUUID()
@@ -447,7 +459,7 @@ export default async function handler(req, res) {
       orderId: linePayOrderId,
       packages,
       redirectUrls: {
-        confirmUrl: `${originUrl}/order-success?orderId=${encodeURIComponent(finalOrderId)}&amount=${finalAmount}`,
+        confirmUrl: `${safeOriginUrl}/order-success?orderId=${encodeURIComponent(finalOrderId)}&amount=${finalAmount}`,
         cancelUrl
       }
     }

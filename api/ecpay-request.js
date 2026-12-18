@@ -12,6 +12,7 @@ import {
   formatEcpayTradeDate,
   getPublicOrigin
 } from './_lib/ecpay.js'
+import { enforceRateLimit, resolveSafeOrigin } from './_lib/rateLimit.js'
 
 const PAYMENT_CHANNEL_MAP = {
   '信用卡一次付清': 'Credit',
@@ -22,6 +23,15 @@ const PAYMENT_CHANNEL_MAP = {
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, message: 'Method Not Allowed' })
+  }
+
+  if (!enforceRateLimit(req, res, {
+    bucket: 'ecpay-request',
+    windowMs: 60 * 1000,
+    max: 10,
+    message: '建立綠界付款請求過於頻繁，請稍後再試'
+  })) {
+    return
   }
 
   try {
@@ -35,7 +45,7 @@ export default async function handler(req, res) {
       paymentMethod: requestedPaymentMethod
     } = req.body || {}
 
-    const baseOrigin = String(originUrl || getPublicOrigin(req)).replace(/\/+$/, '')
+    const baseOrigin = resolveSafeOrigin(originUrl, getPublicOrigin(req))
 
     let finalOrderId = clientOrderId || 'MD-' + Date.now()
     let finalAmount = 0

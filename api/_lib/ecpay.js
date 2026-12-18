@@ -3,17 +3,20 @@ import querystring from 'querystring'
 import { writeAuditLog, consumeUserPoints } from './db.js'
 
 export function getEcpayConfig() {
-  const customMerchantId = String(process.env.ECPAY_MERCHANT_ID || '').trim()
-  const customHashKey = String(process.env.ECPAY_HASH_KEY || '').trim()
-  const customHashIv = String(process.env.ECPAY_HASH_IV || '').trim()
+  const merchantId = String(process.env.ECPAY_MERCHANT_ID || '').trim()
+  const hashKey = String(process.env.ECPAY_HASH_KEY || '').trim()
+  const hashIv = String(process.env.ECPAY_HASH_IV || '').trim()
 
-  const hasCustom = Boolean(customMerchantId && customHashKey && customHashIv)
-  const isStage = hasCustom ? String(process.env.ECPAY_STAGE || 'false').toLowerCase() === 'true' : true
+  if (!merchantId || !hashKey || !hashIv) {
+    throw new Error('尚未完整設定 ECPAY_MERCHANT_ID、ECPAY_HASH_KEY 或 ECPAY_HASH_IV 環境變數')
+  }
+
+  const isStage = String(process.env.ECPAY_STAGE || 'false').trim().toLowerCase() === 'true'
 
   return {
-    merchantId: hasCustom ? customMerchantId : '3002607',
-    hashKey: hasCustom ? customHashKey : 'pwFHCqoQZGmho4w6',
-    hashIv: hasCustom ? customHashIv : 'EkRm7iFT261dpevs',
+    merchantId,
+    hashKey,
+    hashIv,
     isStage,
     checkoutUrl: isStage
       ? 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5'
@@ -34,7 +37,11 @@ export function getEcpayLogisticsConfig() {
     : !hasProdMerchant
 
   const merchantId = customLogisticsId
-    || (hasProdMerchant ? customMerchantId : (mode === 'B2C' ? '2000132' : '2000933'))
+    || (hasProdMerchant ? customMerchantId : '')
+
+  if (!merchantId) {
+    throw new Error('尚未設定 ECPAY_LOGISTICS_MERCHANT_ID 或 ECPAY_MERCHANT_ID 環境變數')
+  }
 
   return {
     merchantId,

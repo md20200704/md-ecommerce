@@ -1,4 +1,5 @@
 import { query, withTransaction, verifyAuth } from './_lib/db.js'
+import { enforceRateLimit } from './_lib/rateLimit.js'
 
 let chatIndexEnsured = false
 async function ensureChatIndexes() {
@@ -28,7 +29,7 @@ function getAllowedOrigins(req) {
   }
 
   const host = (req.headers?.host || '').trim()
-  if (host) {
+  if (host && /^[a-zA-Z0-9.-]+(:\d+)?$/.test(host)) {
     const proto = host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https'
     allowed.add(`${proto}://${host}`)
   }
@@ -131,6 +132,15 @@ export default async function handler(req, res) {
 
     // POST：發送文字或圖片訊息
     if (req.method === 'POST') {
+      if (!enforceRateLimit(req, res, {
+        bucket: 'chat-post',
+        key: `${authUser.id}`,
+        windowMs: 60 * 1000,
+        max: 20,
+        message: '訊息發送過於頻繁，請稍後再試'
+      })) {
+        return
+      }
       const { userId, text = '', sender = 'user', image = null, isAutoReply = false } = req.body || {}
       const cleanText = String(text || '').trim()
 
